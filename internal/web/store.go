@@ -5,11 +5,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,7 +49,25 @@ type S3Store struct {
 	secret    string
 	client    *http.Client
 	now       func() time.Time
+	slots     chan struct{}
+	wait      time.Duration
 }
+
+// ErrSlowDown is a read the store refused because it is shedding load.
+var ErrSlowDown = errors.New("store: the store refused the read (503)")
+
+// slowDownBound is the message of an S3 error body, or what there is of it.
+func slowDownBound(body []byte) string {
+	s := string(body)
+	if i, j := strings.Index(s, "<Message>"), strings.Index(s, "</Message>"); i >= 0 && j > i {
+		return s[i+len("<Message>") : j]
+	}
+	return strings.TrimSpace(s)
+}
+
+// ErrBusy is a read refused because every slot to the store stayed taken
+// for the whole wait.
+var ErrBusy = errors.New("store: too many reads in flight")
 
 // NewS3Store is a store over the endpoint c names.
 func NewS3Store(c StoreConfig) (*S3Store, error) {
@@ -54,16 +75,57 @@ func NewS3Store(c StoreConfig) (*S3Store, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("store endpoint %q is not an http or https URL", c.Endpoint)
 	}
+	if c.MaxReads <= 0 {
+		c.MaxReads = 24
+	}
+	if c.ReadWaitMS <= 0 {
+		c.ReadWaitMS = 2000
+	}
 	return &S3Store{endpoint: u, region: c.Region, accessKey: c.AccessKey, secret: c.Secret,
 		// A store that accepts a request and never answers it must not hold
 		// a reader forever.
 		client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		now: time.Now}, nil
+		now: time.Now, slots: make(chan struct{}, c.MaxReads), wait: time.Duration(c.ReadWaitMS) * time.Millisecond}, nil
+}
+
+// slotBody gives its slot back when the answer's body is closed.
+type slotBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b *slotBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.release()
+	return err
 }
 
 func (s *S3Store) Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error) {
+	// A slot is held from the request until the answer's body is closed.
+	t := time.NewTimer(s.wait)
+	select {
+	case s.slots <- struct{}{}:
+		t.Stop()
+	case <-t.C:
+		return nil, ErrBusy
+	case <-ctx.Done():
+		t.Stop()
+		return nil, ctx.Err()
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { <-s.slots }) }
+	a, err := s.read(ctx, bucket, key, head, cond)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	a.Body = &slotBody{a.Body, release}
+	return a, nil
+}
+
+func (s *S3Store) read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error) {
 	method := http.MethodGet
 	if head {
 		method = http.MethodHead
@@ -85,12 +147,25 @@ func (s *S3Store) Read(ctx context.Context, bucket, key string, head bool, cond 
 	}
 	s.sign(req, path)
 	res, err := s.client.Do(req)
+	if err != nil && ctx.Err() == nil && !isTimeout(err) {
+		// A connection the store closed while it sat idle fails the first
+		// request sent on it. A read changes nothing, so it is sent once
+		// more, signed again.
+		s.sign(req, path)
+		res, err = s.client.Do(req)
+	}
 	if err != nil {
 		return nil, err
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusNotFound,
 		http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:
+	case http.StatusServiceUnavailable:
+		// The store is shedding load (a gateway's SlowDown names the bound
+		// that refused in its body).
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
+		res.Body.Close()
+		return nil, fmt.Errorf("%w: %s", ErrSlowDown, slowDownBound(body))
 	default:
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 		res.Body.Close()
@@ -127,6 +202,11 @@ func (s *S3Store) sign(req *http.Request, path string) {
 	k = hmacSHA256(k, "aws4_request")
 	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+s.accessKey+"/"+scope+
 		", SignedHeaders="+signed+", Signature="+hex.EncodeToString(hmacSHA256(k, toSign)))
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func hmacSHA256(key []byte, data string) []byte {

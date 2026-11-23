@@ -33,6 +33,14 @@ type StoreConfig struct {
 	AccessKey  string `json:"access_key"`
 	Secret     string `json:"secret,omitempty"`
 	SecretFile string `json:"secret_file,omitempty"`
+	// MaxReads bounds the reads in flight to the store (default 24). A
+	// gateway sheds reads past its own bound (bstore's limits.reads, 32 by
+	// default); staying under it turns a burst into a short wait here
+	// instead of refusals there.
+	MaxReads int `json:"max_reads,omitempty"`
+	// ReadWaitMS is how long a read waits for a slot before it is refused
+	// with 503 (default 2000).
+	ReadWaitMS int `json:"read_wait_ms,omitempty"`
 }
 
 // Site is one site's settings: the S3 website configuration, with the
@@ -86,6 +94,15 @@ func (c *Config) check() error {
 	}
 	if c.Store.Region == "" {
 		c.Store.Region = "us-east-1"
+	}
+	if c.Store.MaxReads == 0 {
+		c.Store.MaxReads = 24
+	}
+	if c.Store.ReadWaitMS == 0 {
+		c.Store.ReadWaitMS = 2000
+	}
+	if c.Store.MaxReads < 0 || c.Store.ReadWaitMS < 0 {
+		return errors.New("store: max_reads and read_wait_ms are not negative")
 	}
 	seen := map[string]string{}
 	for i := range c.Sites {

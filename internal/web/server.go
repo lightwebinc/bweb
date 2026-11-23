@@ -2,20 +2,54 @@ package web
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
+	"time"
 )
+
+// HealthPath answers 200 on any host name.
+const HealthPath = "/.well-known/bweb/health"
+
+// maxPath bounds a request path: an S3 key is at most 1,024 bytes.
+const maxPath = 1100
+
+// writeIdle is how long one write of an answer may wait on its reader.
+const writeIdle = 30 * time.Second
 
 // Server answers readers.
 type Server struct {
-	sites map[string]*Site // by host
-	store Store
-	deny  *Deny
-	logf  func(string, ...any)
+	sites    map[string]*Site // by host
+	store    Store
+	deny     *Deny
+	logf     func(string, ...any)
+	failures oncePerSecond
+}
+
+// oncePerSecond counts events and lets one a second be reported.
+type oncePerSecond struct {
+	mu   sync.Mutex
+	last time.Time
+	n    int
+}
+
+// allow counts an event and returns how many were counted since the last
+// one reported, or 0 when this one is not to be reported.
+func (o *oncePerSecond) allow(now time.Time) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.n++
+	if now.Sub(o.last) < time.Second {
+		return 0
+	}
+	n := o.n
+	o.last, o.n = now, 0
+	return n
 }
 
 // NewServer is a server for the sites of c, reading from store.
@@ -30,6 +64,13 @@ func NewServer(c *Config, store Store, deny *Deny) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == HealthPath {
+		// Liveness, on any host name: what a front server or a DNS health
+		// check asks. It says the server answers, not that a site is whole.
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, "ok\n")
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -47,6 +88,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The path is taken as sent, cleaned: no dot segments reach the store.
 	p := r.URL.Path
+	if len(p) > maxPath {
+		http.Error(w, "path too long", http.StatusRequestURITooLong)
+		return
+	}
 	if p == "" || p[0] != '/' {
 		http.Error(w, "bad path", http.StatusBadRequest)
 		return
@@ -141,14 +186,44 @@ func (s *Server) send(w http.ResponseWriter, site *Site, p string, a *Answer, st
 	if head || status == http.StatusNotModified {
 		return
 	}
-	if _, err := io.Copy(w, a.Body); err != nil {
-		s.logf("bweb: %s%s: the answer was cut short: %v", site.ID, p, err)
+	// A reader that stops taking bytes must not hold a read of the store
+	// open: each write has writeIdle to be taken, however long the whole
+	// answer runs.
+	rc := http.NewResponseController(w)
+	buf := make([]byte, 64<<10)
+	for {
+		n, rerr := a.Body.Read(buf)
+		if n > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(writeIdle))
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				s.logf("bweb: %s%s: the reader went away or stalled: %v", site.ID, p, werr)
+				return
+			}
+		}
+		if rerr == io.EOF {
+			return
+		}
+		if rerr != nil {
+			s.logf("bweb: %s%s: the answer was cut short: %v", site.ID, p, rerr)
+			return
+		}
 	}
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
-	s.logf("bweb: %v", err)
-	w.Header().Set("Retry-After", "5")
+	if errors.Is(err, context.Canceled) {
+		return // the reader left; there is nobody to answer
+	}
+	// A store that refuses reads refuses thousands a second: one line a
+	// second says so, with how many it stands for.
+	if n := s.failures.allow(time.Now()); n > 0 {
+		s.logf("bweb: %v (%d refused or failed since the last line)", err, n)
+	}
+	retry := "5"
+	if errors.Is(err, ErrBusy) || errors.Is(err, ErrSlowDown) {
+		retry = "1"
+	}
+	w.Header().Set("Retry-After", retry)
 	http.Error(w, "the store did not answer", http.StatusServiceUnavailable)
 }
 

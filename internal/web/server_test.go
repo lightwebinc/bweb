@@ -228,3 +228,114 @@ func TestSignShape(t *testing.T) {
 		t.Errorf("answer: root %q headers %v", a.Root, a.Header)
 	}
 }
+
+func TestHealthAndBounds(t *testing.T) {
+	s, st, _ := testServer(t, "")
+	if w := get(s, "GET", "anything.example", HealthPath); w.Code != 200 || w.Body.String() != "ok\n" {
+		t.Errorf("health: %d %q", w.Code, w.Body.String())
+	}
+	if w := get(s, "GET", "one.example", "/"+strings.Repeat("a", maxPath)); w.Code != 414 {
+		t.Errorf("a path past the bound: %d", w.Code)
+	}
+	if len(st.reads) != 0 {
+		t.Error("the health path or an overlong path reached the store")
+	}
+}
+
+// Reads past max_reads wait, then are refused; a slot comes back when an
+// answer's body is closed, and only once.
+func TestStoreSlots(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/b/slow" {
+			<-release
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	defer close(release)
+	st, err := NewS3Store(StoreConfig{Endpoint: srv.URL, AccessKey: "k", Secret: "s", MaxReads: 2, ReadWaitMS: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	a1, err := st.Read(ctx, "b", "one", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, err := st.Read(ctx, "b", "two", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Read(ctx, "b", "three", false, nil); err != ErrBusy {
+		t.Fatalf("a third read with two slots: %v", err)
+	}
+	a1.Body.Close()
+	a1.Body.Close() // twice gives back one slot, not two
+	a3, err := st.Read(ctx, "b", "three", false, nil)
+	if err != nil {
+		t.Fatalf("after a body was closed: %v", err)
+	}
+	if _, err := st.Read(ctx, "b", "four", false, nil); err != ErrBusy {
+		t.Fatalf("closing one body twice freed two slots: %v", err)
+	}
+	a2.Body.Close()
+	a3.Body.Close()
+	// A read whose reader leaves gives its slot back.
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if _, err := st.Read(cctx, "b", "slow", false, nil); err == nil {
+		t.Fatal("a read the store never answered returned")
+	}
+	for i := 0; i < 2; i++ {
+		a, err := st.Read(ctx, "b", "one", false, nil)
+		if err != nil {
+			t.Fatalf("slot %d after a canceled read: %v", i, err)
+		}
+		defer a.Body.Close()
+	}
+}
+
+// A connection the store dropped is not the reader's problem: the read is
+// sent once more.
+func TestStoreResendsOnce(t *testing.T) {
+	var n int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		if n == 1 {
+			c, _, _ := w.(http.Hijacker).Hijack()
+			c.Close()
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	st, err := NewS3Store(StoreConfig{Endpoint: srv.URL, AccessKey: "k", Secret: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := st.Read(context.Background(), "b", "k", false, nil)
+	if err != nil {
+		t.Fatalf("a dropped connection was not retried: %v", err)
+	}
+	a.Body.Close()
+	if n != 2 {
+		t.Fatalf("%d request(s) sent", n)
+	}
+}
+
+// A store that is busy or failing is 503 with Retry-After, never a hang
+// and never another status.
+func TestBusyStoreIs503(t *testing.T) {
+	s, _, _ := testServer(t, "")
+	s.store = busyStore{}
+	if w := get(s, "GET", "one.example", "/"); w.Code != 503 || w.Header().Get("Retry-After") == "" {
+		t.Errorf("busy store: %d", w.Code)
+	}
+}
+
+type busyStore struct{}
+
+func (busyStore) Read(context.Context, string, string, bool, http.Header) (*Answer, error) {
+	return nil, ErrBusy
+}
