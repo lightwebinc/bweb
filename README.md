@@ -14,6 +14,12 @@ runs.
 | `cmd/bweb` | the server |
 | `internal/web` | sites, the deny list, the store interface and its S3 implementation |
 | `cmd/probe` | a test tool: sequences of reads to a store over one connection |
+| `Dockerfile`, `Makefile` | the image; `make verify` is what CI runs |
+
+## Install
+
+A release carries the binary for Linux and macOS, amd64 and arm64, with
+`SHA256SUMS`. The image is `ghcr.io/lightwebinc/bweb`.
 
 ## Run
 
@@ -27,5 +33,8 @@ Configuration and behavior: [docs/server.md](docs/server.md).
 ## Test
 
 ```bash
-go vet ./... && go test -race ./...
+make verify
 ```
+
+Report a vulnerability privately: [SECURITY.md](SECURITY.md). Contributing:
+[CONTRIBUTING.md](CONTRIBUTING.md).

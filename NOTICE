@@ -1,0 +1,11 @@
+bweb
+Copyright 2026 Lightweb Inc. (https://lightweb.net)
+
+=========================================================================
+
+bweb serves websites kept in bstore buckets over plain HTTP: a read-only
+web origin that any operator holding a bucket can run, behind the web
+server it already runs.
+
+Licensed under the Apache License, Version 2.0 (LICENSE). The licenses of
+the modules a binary built here links are in LICENSE-THIRD-PARTY.
