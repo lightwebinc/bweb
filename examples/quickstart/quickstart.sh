@@ -11,7 +11,7 @@
 #   KEEP=1 examples/quickstart/quickstart.sh     leave it running
 #   examples/quickstart/quickstart.sh down       tear down a kept run
 #
-# Needs: docker with compose v2, the AWS CLI v2, curl. About ten minutes the
+# Needs: Linux (GNU sed), docker with compose v2, the AWS CLI v2, curl. About ten minutes the
 # first time (images and 100 blocks of a local chain).
 set -euo pipefail
 

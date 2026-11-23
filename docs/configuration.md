@@ -48,7 +48,7 @@ More in [examples/config](../examples/config).
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `listen` | yes | | the address and port `bweb` answers on. Normally loopback or a private address, with the front server in front of it |
-| `deny_file` | no | none | a deny list, re-read when it changes ([below](#the-deny-list)) |
+| `deny_file` | no | none | a deny list, re-read when it changes ([below](#the-deny-list)). A file named here must exist at start, even empty |
 | `sites` | no | none | the sites served. A server with none answers only its health path |
 
 ## Store
@@ -85,7 +85,13 @@ and how its keys map to pages.
 
 Each rule names a path prefix, a path suffix, or both (either may be empty), and
 the headers it sets. Rules are tried in order; for each header name, the first
-rule that matches the path and sets that name wins.
+rule that matches and sets that name wins.
+
+A rule matches the key that was served, with a leading `/`: a request for `/`
+is matched as `/index.html`, `/about/` as `/about/index.html`, and a missing
+page's error document as `/404.html` (its own key). Rules apply to objects
+answered from the bucket (`200`, `206`, `304`, `412`, `416`, and the error document's `404`);
+not to redirects, refusals, failures or a plain `404`.
 
 ```json
 "headers": [
@@ -116,9 +122,9 @@ site:spam_qzkxwlrmbn
 sha256:87610e722b958af4eaf2c697a4b2088ec51c6a52e9b626852410ea1492e8b255
 ```
 
-The file is re-read when it changes; no restart. A list that cannot be read
-leaves the last one in force, and an error page that is on the list is not
-served either. Working with it: [operations.md](operations.md#the-deny-list).
+The file is re-read when it changes; no restart. It must exist at start. A
+list that cannot be read later leaves the last one in force, and an error page that is on the list is not
+served either. Working with it: [operations.md](operations.md#5-the-deny-list).
 
 ## Checks at start
 
@@ -126,6 +132,7 @@ served either. Working with it: [operations.md](operations.md#the-deny-list).
 | --- | --- |
 | no `listen` | the server has nowhere to answer |
 | no `store.endpoint`, `store.access_key` or secret | it cannot read |
+| a `secret_file` or `deny_file` that cannot be read | the server would run without its key or its refusals |
 | a negative `max_reads` or `read_wait_ms` | they are bounds |
 | a site without `id`, `bucket` or a host | it cannot be addressed |
 | an `index` with a `/` | it is a file name |

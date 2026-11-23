@@ -74,7 +74,7 @@ What fails, and how it is answered:
 | No host proves the key now; no provider serves its bytes; the header source does not answer; the gateway sheds load | the gateway answers `503`; `bweb` answers `503` with `Retry-After: 1` |
 | `bweb`'s own read slots stay full past `read_wait_ms` | `503` with `Retry-After: 1` |
 | The key is absent from the latest token | `404`, the site's error document |
-| An entry or its content fails its checks (the gateway refuses the object with `500`), or the gateway does not answer | `503` with `Retry-After: 5`: the object is never served |
+| An entry or its content fails its checks (the gateway refuses the object with `500`), the gateway does not answer, or it refuses `bweb`'s request (a wrong key answers `403`) | `503` with `Retry-After: 5`: the object is never served |
 | The site, the object's root or its content hash is on the node's deny list | `451` |
 
 ## A publish

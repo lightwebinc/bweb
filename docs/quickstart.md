@@ -11,6 +11,7 @@ examples/quickstart/quickstart.sh down       # tear down a kept run
 
 | Needs | |
 | --- | --- |
+| Linux | the script uses GNU `sed` and `sha256sum`; on macOS, run it in a Linux VM or container |
 | Docker | with Compose v2 |
 | AWS CLI | v2, for the put |
 | curl | for the checks |
@@ -99,7 +100,8 @@ Put an entry in the deny list and read again. The run's files are in `WORK`;
 the list is re-read when it changes:
 
 ```bash
-echo "sha256:$(sha256sum examples/static-site/index.html | cut -d' ' -f1)" >> ~/.cache/bweb-quickstart/deny.txt
+WORK=${WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/bweb-quickstart}
+echo "sha256:$(sha256sum examples/static-site/index.html | cut -d' ' -f1)" >> "$WORK/deny.txt"
 curl -i -H 'Host: site.example' http://127.0.0.1:8480/     # 451
 ```
 

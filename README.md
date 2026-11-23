@@ -62,7 +62,7 @@ The details, with sequence diagrams: [docs/architecture.md](docs/architecture.md
 
 ## Quickstart
 
-About ten minutes on one machine with Docker: a local chain, two hosts, two
+About ten minutes on one Linux machine with Docker: a local chain, two hosts, two
 providers, a gateway, a site published with the AWS CLI, and `bweb` serving it.
 
 ```bash

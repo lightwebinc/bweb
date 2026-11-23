@@ -1,6 +1,6 @@
 # Performance
 
-Measured on the 1BSV lab network, 2026-11-23, with the USE method: the
+Measured in a lab, 2026-11-23, with the USE method: the
 utilization, saturation and errors of every resource on the path sampled each
 second during each run.
 
@@ -8,7 +8,7 @@ second during each run.
 
 | Part | |
 | --- | --- |
-| Web node | one 8-core, 16-thread host (Ryzen 7 PRO 4750G, 16 GB), two 10G links: a reading bstore gateway on loopback and `bweb` |
+| Web node | one 8-core, 16-thread host with 16 GB and two 10G links: a reading bstore gateway on loopback and `bweb` |
 | Gateway settings | `keep_fetched`, `limits.requests_per_sec` 5,000, `burst` 10,000, `reads` 64 |
 | `bweb` settings | defaults: `max_reads` 24, `read_wait_ms` 2,000 |
 | Load | `hey` from another host, for 20 or 40 s, a fixed number of clients |

@@ -34,7 +34,8 @@ Passed back from the store, and nothing else of its answer:
 | `ETag` | the content's SHA-256, quoted: the same on every node |
 | `Last-Modified` | the time the writer gave the entry |
 
-Then the site's header rules are applied by path. So a range read answers
+Then the site's header rules are applied, by the key served
+([configuration.md](configuration.md#header-rules)). So a range read answers
 `206`, a matching `If-None-Match` answers `304`, and a failed precondition
 `412` or `416`, as from any web server.
 
@@ -45,7 +46,7 @@ Then the site's header rules are applied by path. So a range read answers
 | `451` | the site, the object's closure root or its content hash is on the node's deny list | |
 | `404` | a missing key whose error document is itself on the deny list: a plain `404`, the document is not served | |
 | `503` | the gateway sheds load, no host proves the key now, no provider serves the bytes, or `bweb`'s own read slots stayed full past `read_wait_ms` | `1` |
-| `503` | the gateway refused the object (it failed its checks) or did not answer | `5` |
+| `503` | the gateway refused the object (it failed its checks), refused the request (a wrong key, `403`), answered anything else unexpected, or did not answer | `5` |
 
 A failing store is logged at most once a second, with the count that line
 stands for, so a refusing store does not flood the log.
@@ -64,5 +65,5 @@ stands for, so a refusing store does not flood the log.
 ## What it does not do
 
 No TLS, no compression, no caching, no access log: the front server an operator
-already runs does those better ([operations.md](operations.md#the-front-server)).
+already runs does those better ([operations.md](operations.md#3-the-front-server)).
 No writes of any kind, and no server-side code.

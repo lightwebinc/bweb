@@ -36,21 +36,34 @@ memory.
 
 ## 2. bweb
 
+Releases are named `vX.Y.Z`; set `V` to the one you install (no release is
+published yet: build from source until there is).
+
 ### Binary and systemd
 
 ```bash
-curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v0.1.0/bweb_0.1.0_linux_amd64.tar.gz
-curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v0.1.0/SHA256SUMS
+V=0.1.0
+curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/bweb_${V}_linux_amd64.tar.gz
+curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf bweb_0.1.0_linux_amd64.tar.gz
-sudo install -m 0755 bweb_0.1.0_linux_amd64/bweb /usr/local/bin/bweb
+tar -xzf bweb_${V}_linux_amd64.tar.gz
+sudo install -m 0755 bweb_${V}_linux_amd64/bweb /usr/local/bin/bweb
+
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin bweb
 sudo install -d -m 0750 -g bweb /etc/bweb
-sudo install -m 0640 -g bweb examples/config/single-site.json /etc/bweb/bweb.json
-sudo install -m 0640 -g bweb /dev/null /etc/bweb/secret     # then write the key's secret into it
+sudo install -m 0640 -g bweb examples/config/single-site.json /etc/bweb/bweb.json   # then edit it
+sudo install -m 0640 -g bweb examples/deny/deny.txt /etc/bweb/deny.txt              # bweb will not start without the file it names
+sudo install -m 0640 -g bweb /dev/null /etc/bweb/secret
+sudoedit /etc/bweb/secret                                                           # the access key's secret, one line
+
 sudo install -m 0644 examples/systemd/bweb.service /etc/systemd/system/bweb.service
 sudo systemctl daemon-reload && sudo systemctl enable --now bweb
+journalctl -u bweb -n 5      # the start line names the sites, the listen address and the store
 ```
+
+`bweb` checks its configuration whole at start and exits with the reason when
+anything is missing, including a `deny_file` or `secret_file` it cannot read
+([configuration.md](configuration.md#checks-at-start)).
 
 The unit ([examples/systemd/bweb.service](../examples/systemd/bweb.service))
 runs `bweb` as the system user `bweb`, with no capabilities and a read-only
@@ -59,12 +72,13 @@ file system.
 ### Container
 
 ```bash
-docker run -d --name bweb --network host \
-  -v /etc/bweb:/etc/bweb:ro ghcr.io/lightwebinc/bweb:0.1.0
+docker run -d --name bweb --network host --user 65532:$(getent group bweb | cut -d: -f3) \
+  -v /etc/bweb:/etc/bweb:ro ghcr.io/lightwebinc/bweb:$V
 ```
 
-The image is distroless and runs as `nonroot`. Its entry point reads
-`/etc/bweb/bweb.json`.
+The image is distroless and runs as `nonroot` (uid 65532). Its entry point
+reads `/etc/bweb/bweb.json`. With the file modes above (`0640`, group `bweb`)
+it reads them only as a member of group `bweb`, hence `--user`.
 
 ## 3. The front server
 
@@ -129,7 +143,7 @@ get 20 seconds to finish. Read the [changelog](../CHANGELOG.md) first: until
 | --- | --- | --- |
 | Every request `404` | the `Host` is not in any site's `hosts`, or the site is not `public` | `curl -H 'Host: <name>' ...`; the start line's site count |
 | `503` with `Retry-After: 1` under load | the gateway's `limits.requests_per_sec` or `limits.reads`, or `bweb`'s `max_reads` | the gateway's log names the bound in its `SlowDown` answer |
-| `503` with `Retry-After: 5` | the gateway refused the object, or is down | the gateway's log for the key; `curl` the gateway directly |
+| `503` with `Retry-After: 5` | the gateway refused the object, is down, or refused `bweb`'s request (a wrong access key or secret answers `403`, which ends here too) | `bweb`'s log names the store's status; the gateway's log for the key |
 | `503` "No provider served the object's bytes" right after a publish | the token was mined before the providers' advertisements; the node does not hold the bytes yet | wait one block; a node that is also a provider holds them already |
 | `503` "The gateway's header source did not answer" | the gateway's header source (a bridge or a header service) is unreachable or overloaded | the gateway's `headers` setting; its log |
 | A new version is not served | the owner has not anchored it, or the token is not mined yet | `bstore anchor` on the owner's side |
