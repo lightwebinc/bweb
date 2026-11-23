@@ -1,0 +1,230 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// memStore is a Store over a map of bucket/key to bytes. It honors
+// If-None-Match and nothing else, counts reads, and can be made to fail.
+type memStore struct {
+	m     map[string][]byte
+	roots map[string]string
+	reads []string
+	fail  bool
+}
+
+func (s *memStore) Read(_ context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error) {
+	s.reads = append(s.reads, bucket+"/"+key)
+	if s.fail {
+		return nil, io.ErrUnexpectedEOF
+	}
+	b, ok := s.m[bucket+"/"+key]
+	if !ok {
+		return &Answer{Status: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("<Error/>"))}, nil
+	}
+	sum := sha256.Sum256(b)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	a := &Answer{Status: 200, Header: http.Header{"Etag": {etag}, "Content-Type": {"text/html"}, "Accept-Ranges": {"bytes"}},
+		Root: s.roots[bucket+"/"+key], Body: io.NopCloser(bytes.NewReader(b))}
+	if cond.Get("If-None-Match") == etag {
+		a.Status, a.Body = 304, io.NopCloser(strings.NewReader(""))
+	}
+	if head {
+		a.Body = io.NopCloser(strings.NewReader(""))
+	}
+	return a, nil
+}
+
+func testServer(t *testing.T, denyLines string) (*Server, *memStore, string) {
+	t.Helper()
+	st := &memStore{m: map[string][]byte{
+		"b1/index.html":       []byte("home"),
+		"b1/about/index.html": []byte("about"),
+		"b1/css/site.css":     []byte("body{}"),
+		"b1/404.html":         []byte("gone"),
+		"b1/a b/é.txt":        []byte("odd"),
+		"b2/index.html":       []byte("private"),
+	}, roots: map[string]string{"b1/css/site.css": "aa11"}}
+	cfg := &Config{Listen: ":0", Store: StoreConfig{Endpoint: "http://x", AccessKey: "k", Secret: "s"}, Sites: []Site{
+		{ID: "site_one", Hosts: []string{"One.Example"}, Bucket: "b1", Error: "404.html", Public: true, Headers: []HeaderRule{
+			{Prefix: "/css/", Set: map[string]string{"Cache-Control": "max-age=3600"}},
+			{Suffix: ".html", Set: map[string]string{"Cache-Control": "no-cache", "X-Frame-Options": "DENY"}},
+			{Set: map[string]string{"Cache-Control": "max-age=60"}},
+		}},
+		{ID: "site_two", Hosts: []string{"two.example"}, Bucket: "b2"},
+	}}
+	if err := cfg.check(); err != nil {
+		t.Fatal(err)
+	}
+	denyPath := ""
+	if denyLines != "" {
+		denyPath = filepath.Join(t.TempDir(), "deny")
+		if err := os.WriteFile(denyPath, []byte(denyLines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := OpenDeny(denyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(cfg, st, d)
+	s.logf = t.Logf
+	return s, st, denyPath
+}
+
+func get(s *Server, method, host, target string, hdr ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, target, nil)
+	r.Host = host
+	for i := 0; i+1 < len(hdr); i += 2 {
+		r.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w
+}
+
+func TestServe(t *testing.T) {
+	s, st, _ := testServer(t, "")
+	for _, c := range []struct {
+		name, method, host, target string
+		status                     int
+		body, cache, location      string
+	}{
+		{"root is the index", "GET", "one.example", "/", 200, "home", "no-cache", ""},
+		{"host with a port and capitals", "GET", "ONE.example:8080", "/index.html", 200, "home", "no-cache", ""},
+		{"directory", "GET", "one.example", "/about/", 200, "about", "no-cache", ""},
+		{"directory without its slash", "GET", "one.example", "/about?x=1", 301, "", "", "/about/?x=1"},
+		{"first rule wins", "GET", "one.example", "/css/site.css", 200, "body{}", "max-age=3600", ""},
+		{"missing: the error document", "GET", "one.example", "/nope", 404, "gone", "no-cache", ""},
+		{"dot segments are cleaned", "GET", "one.example", "/css/../about/", 200, "about", "no-cache", ""},
+		{"a key with a space and a non-ASCII letter", "GET", "one.example", "/a%20b/%C3%A9.txt", 200, "odd", "max-age=60", ""},
+		{"head has no body", "HEAD", "one.example", "/", 200, "", "no-cache", ""},
+		{"unknown host", "GET", "three.example", "/", 404, "no such site\n", "", ""},
+		{"a site not public", "GET", "two.example", "/", 404, "no such site\n", "", ""},
+		{"post", "POST", "one.example", "/", 405, "method not allowed\n", "", ""},
+	} {
+		w := get(s, c.method, c.host, c.target)
+		if w.Code != c.status || (c.status != 301 && w.Body.String() != c.body) || w.Header().Get("Cache-Control") != c.cache || w.Header().Get("Location") != c.location {
+			t.Errorf("%s: %d %q cache %q location %q", c.name, w.Code, w.Body.String(), w.Header().Get("Cache-Control"), w.Header().Get("Location"))
+		}
+	}
+	// The error document carries no validator of its own.
+	if w := get(s, "GET", "one.example", "/nope"); w.Header().Get("Etag") != "" {
+		t.Error("a 404 carries the error document's ETag")
+	}
+	// A conditional request is the store's to answer.
+	etag := get(s, "GET", "one.example", "/").Header().Get("Etag")
+	if w := get(s, "GET", "one.example", "/", "If-None-Match", etag); w.Code != 304 || w.Body.Len() != 0 || w.Header().Get("Etag") != etag {
+		t.Errorf("conditional: %d %q", w.Code, w.Body.String())
+	}
+	// Nothing but the site's own bucket is ever asked for.
+	for _, r := range st.reads {
+		if !strings.HasPrefix(r, "b1/") || strings.Contains(r, "..") {
+			t.Errorf("the store was asked for %q", r)
+		}
+	}
+	st.fail = true
+	if w := get(s, "GET", "one.example", "/"); w.Code != 503 || w.Header().Get("Retry-After") == "" {
+		t.Errorf("a store that fails: %d", w.Code)
+	}
+}
+
+func TestDeny(t *testing.T) {
+	home := sha256.Sum256([]byte("home"))
+	s, st, path := testServer(t, "# refused here\nroot:AA11\nsha256:"+hex.EncodeToString(home[:])+"\n")
+	for target, want := range map[string]int{"/css/site.css": 451, "/": 451, "/about/": 200} {
+		if w := get(s, "GET", "one.example", target); w.Code != want || (want == 451 && strings.Contains(w.Body.String(), "home")) {
+			t.Errorf("%s: %d, want %d", target, w.Code, want)
+		}
+	}
+	// A whole site, added while the server runs.
+	if err := os.WriteFile(path, []byte("site:site_one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(path, later, later)
+	n := len(st.reads)
+	if w := get(s, "GET", "one.example", "/about/"); w.Code != 451 {
+		t.Errorf("a denied site: %d", w.Code)
+	}
+	if len(st.reads) != n {
+		t.Error("a denied site reached the store")
+	}
+	// A list that goes away stays in force.
+	_ = os.Remove(path)
+	if w := get(s, "GET", "one.example", "/about/"); w.Code != 451 {
+		t.Errorf("after the list was removed: %d", w.Code)
+	}
+}
+
+func TestConfigCheck(t *testing.T) {
+	base := func() *Config {
+		return &Config{Listen: ":1", Store: StoreConfig{Endpoint: "http://x", AccessKey: "k", Secret: "s"},
+			Sites: []Site{{ID: "a", Hosts: []string{"a.example"}, Bucket: "b"}}}
+	}
+	if err := base().check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*Config){
+		"two sites, one host":     func(c *Config) { c.Sites = append(c.Sites, Site{ID: "z", Hosts: []string{"A.example"}, Bucket: "b"}) },
+		"a rule setting the ETag": func(c *Config) { c.Sites[0].Headers = []HeaderRule{{Set: map[string]string{"etag": "x"}}} },
+		"an index that is a path": func(c *Config) { c.Sites[0].Index = "a/index.html" },
+		"no secret":               func(c *Config) { c.Store.Secret = "" },
+		"a site without a bucket": func(c *Config) { c.Sites[0].Bucket = "" },
+	} {
+		c := base()
+		mutate(c)
+		if c.check() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// What goes to the store: the path as signed, the signature's shape, the
+// conditional headers and nothing else of the reader's; and what comes
+// back. The signature itself is proven against a real gateway, not here.
+func TestSignShape(t *testing.T) {
+	var got *http.Request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Clone(context.Background())
+		w.Header().Set("Etag", `"x"`)
+		w.Header().Set("X-Amz-Meta-Bstore-Root", "ab")
+		w.Header().Set("X-Amz-Request-Id", "never passed on")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	st, err := NewS3Store(StoreConfig{Endpoint: srv.URL, Region: "us-east-1", AccessKey: "AK", Secret: "sk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.now = func() time.Time { return time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC) }
+	a, err := st.Read(context.Background(), "my-bucket", "a b/é.txt", false, http.Header{"Range": {"bytes=0-1"}, "Cookie": {"no"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Body.Close()
+	if got.RequestURI != "/my-bucket/a%20b/%C3%A9.txt" {
+		t.Errorf("request path %q", got.RequestURI)
+	}
+	auth := got.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AK/20261123/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=") || len(auth[strings.LastIndex(auth, "=")+1:]) != 64 {
+		t.Errorf("authorization %q (%d)", auth, len(auth))
+	}
+	if got.Header.Get("Range") != "bytes=0-1" || got.Header.Get("Cookie") != "" || got.Header.Get("X-Amz-Date") != "20261123T120000Z" {
+		t.Errorf("headers sent: %v", got.Header)
+	}
+	if a.Root != "ab" || a.Header.Get("Etag") != `"x"` || a.Header.Get("X-Amz-Request-Id") != "" {
+		t.Errorf("answer: root %q headers %v", a.Root, a.Header)
+	}
+}
