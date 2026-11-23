@@ -1,5 +1,7 @@
 name: image-publish
 
+# Runs on the self-hosted pool (.github/actionlint.yaml names its label).
+
 # Manual, gated publish of the bweb image. No automated trigger.
 on:
   workflow_dispatch:
