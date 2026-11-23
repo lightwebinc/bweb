@@ -1,0 +1,137 @@
+# Operations
+
+Running a web node: the bstore gateway and `bweb` on one host, behind the
+operator's own front server.
+
+```mermaid
+flowchart LR
+  R(["Readers"]) -->|"HTTPS :443"| F["Front server<br/>Caddy, NGINX"]
+  F -->|"HTTP, loopback :8480"| B["bweb"]
+  B -->|"S3, loopback :9000"| G["bstore gateway<br/>keep_fetched"]
+  G --> S[("Node's store")]
+  G -->|"lookups"| H["Overlay hosts"]
+  G -->|"blobs not held"| P["Providers"]
+```
+
+## 1. The gateway
+
+A web node's gateway is a bstore gateway (`bstore s3d run`) that reads. Its
+configuration is bstore's ([bstore docs/s3.md](https://github.com/lightwebinc/bstore/blob/main/docs/s3.md));
+for a web node, set these:
+
+| Setting | For a web node | Why |
+| --- | --- | --- |
+| `listen` | `127.0.0.1:9000` | only `bweb` reads it |
+| `buckets` | every site's bucket (`bucket`, `owner`, `id`) | the gateway serves only buckets it names |
+| `identities`, `access_keys` | one identity and one key for `bweb` | the bucket owner never names this identity a writer, so the key can read and never write |
+| `keep_fetched` | `true` | an object fetched from a provider is kept, and served from the node's store from the next read on |
+| `store_bytes` | what the node can give its store | bounds what is kept |
+| `limits.requests_per_sec`, `limits.burst` | the node's peak reads a second (5,000 and 10,000 in the lab) | every reader shares `bweb`'s one key; past the bound the gateway answers `503 SlowDown` |
+| `limits.reads` | at least `store.max_reads` in `bweb` plus other clients | reads in flight the gateway takes before shedding |
+| `providers` or `facade` | at least one | the gateway does not yet start as a reader only without one ([roadmap.md](roadmap.md)) |
+
+The gateway remembers request signatures against replay for fifteen minutes,
+`requests_per_sec` x 900 of them per key, so a high request bound costs it
+memory.
+
+## 2. bweb
+
+### Binary and systemd
+
+```bash
+curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v0.1.0/bweb_0.1.0_linux_amd64.tar.gz
+curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v0.1.0/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf bweb_0.1.0_linux_amd64.tar.gz
+sudo install -m 0755 bweb_0.1.0_linux_amd64/bweb /usr/local/bin/bweb
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin bweb
+sudo install -d -m 0750 -g bweb /etc/bweb
+sudo install -m 0640 -g bweb examples/config/single-site.json /etc/bweb/bweb.json
+sudo install -m 0640 -g bweb /dev/null /etc/bweb/secret     # then write the key's secret into it
+sudo install -m 0644 examples/systemd/bweb.service /etc/systemd/system/bweb.service
+sudo systemctl daemon-reload && sudo systemctl enable --now bweb
+```
+
+The unit ([examples/systemd/bweb.service](../examples/systemd/bweb.service))
+runs `bweb` as the system user `bweb`, with no capabilities and a read-only
+file system.
+
+### Container
+
+```bash
+docker run -d --name bweb --network host \
+  -v /etc/bweb:/etc/bweb:ro ghcr.io/lightwebinc/bweb:0.1.0
+```
+
+The image is distroless and runs as `nonroot`. Its entry point reads
+`/etc/bweb/bweb.json`.
+
+## 3. The front server
+
+`bweb` adds no TLS, caching or compression. The front server does, and passes
+the `Host` header through unchanged.
+
+| Front | Example |
+| --- | --- |
+| Caddy | [examples/caddy/Caddyfile](../examples/caddy/Caddyfile): automatic TLS, compression, health checks |
+| NGINX | [examples/nginx/bweb.conf](../examples/nginx/bweb.conf): TLS, a cache keyed on `Host` and path, `ETag` revalidation |
+
+A cache in front is safe: every object's `ETag` is its content hash, so a
+revalidation is exact, and a new site version is a new hash.
+
+Health: `GET /.well-known/bweb/health` answers `200` on any host name. It says
+`bweb` answers, not that its gateway or a site is whole; to check a site, read a
+known small page of it.
+
+## 4. Names
+
+Point each site's name at the node with ordinary DNS records (`A`, `AAAA`, or a
+`CNAME` to the node's name), and list the name in the site's `hosts`. Several
+nodes serving one site: one record per node, or a load balancer or anycast
+address in front of them. A dynamic, verifiable naming path is planned
+([roadmap.md](roadmap.md)).
+
+## 5. The deny list
+
+The node's operator decides what it serves. The deny list is how it refuses,
+with `451`, without a restart:
+
+| To refuse | Add | Where to find the value |
+| --- | --- | --- |
+| a whole site | `site:<id>` | the site's `id` in the configuration |
+| one object, wherever it appears | `sha256:<hex>` | the `ETag` of the object, without quotes |
+| one object by its closure | `root:<hex>` | the gateway's `x-amz-meta-bstore-root` header for it |
+
+```bash
+etag=$(curl -sI -H 'Host: docs.example.com' http://127.0.0.1:8480/bad.html | sed -n 's/^[Ee][Tt]ag: *"\(.*\)"\r$/\1/p')
+echo "sha256:$etag   # report 41, 2026-11-23" | sudo tee -a /etc/bweb/deny.txt
+```
+
+A `sha256:` entry follows the content, not the name: the same bytes under any
+key or site are refused. Keep a reason on each entry; the file is the node's
+record of what it refused and why.
+
+## 6. Logs
+
+`bweb` logs to standard error: its start line (version, sites, listen address,
+store), refusals and failures of the store at most once a second with a count,
+and reads cut short. There is no access log: the front server keeps one.
+
+## 7. Upgrades
+
+`bweb` holds no state. Install the new binary and restart it; reads in flight
+get 20 seconds to finish. Read the [changelog](../CHANGELOG.md) first: until
+1.0, a minor release may change the configuration.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Check |
+| --- | --- | --- |
+| Every request `404` | the `Host` is not in any site's `hosts`, or the site is not `public` | `curl -H 'Host: <name>' ...`; the start line's site count |
+| `503` with `Retry-After: 1` under load | the gateway's `limits.requests_per_sec` or `limits.reads`, or `bweb`'s `max_reads` | the gateway's log names the bound in its `SlowDown` answer |
+| `503` with `Retry-After: 5` | the gateway refused the object, or is down | the gateway's log for the key; `curl` the gateway directly |
+| `503` "No provider served the object's bytes" right after a publish | the token was mined before the providers' advertisements; the node does not hold the bytes yet | wait one block; a node that is also a provider holds them already |
+| `503` "The gateway's header source did not answer" | the gateway's header source (a bridge or a header service) is unreachable or overloaded | the gateway's `headers` setting; its log |
+| A new version is not served | the owner has not anchored it, or the token is not mined yet | `bstore anchor` on the owner's side |
+| The deny list has no effect | the file is not the one in `deny_file`, or an entry's value has quotes | the start line; the entry format |
+| The gateway does not start: "a facade, a provider or a local provider is required" | a reading gateway still needs one | set `providers` ([roadmap.md](roadmap.md)) |

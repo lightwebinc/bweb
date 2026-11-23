@@ -1,0 +1,36 @@
+[Unit]
+Description=bweb: websites from bstore buckets
+Documentation=https://github.com/lightwebinc/bweb
+# The node's bstore gateway, read on loopback. Name its unit here if it is
+# managed by systemd on this host.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/bweb -config /etc/bweb/bweb.json
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# No state, no privileges. The system user bweb reads /etc/bweb (group bweb).
+User=bweb
+Group=bweb
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

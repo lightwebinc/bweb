@@ -1,0 +1,141 @@
+# Architecture
+
+bweb turns bstore buckets into websites. This document describes the parts as
+they are built today, the path of a read and of a publish, and where the next
+steps change them ([roadmap.md](roadmap.md)).
+
+## The parts
+
+| Part | Runs where | Role |
+| --- | --- | --- |
+| Publisher | anywhere | writes a site's files with any S3 tool; the bucket owner anchors each version |
+| Writing gateway | the publisher's storage node | `bstore s3d`: takes puts, mints the entries and pieces, hands them to the plane |
+| Overlay hosts | the bstore network | keep each bucket's token chain and entries, and answer lookups |
+| Multicast plane | the network | carries every record and piece once to every subscribed node |
+| Web node | any operator | a bstore replica (gateway, optionally a provider) plus the `bweb` server |
+| Front server | beside `bweb` | the operator's own TLS, caching and compression |
+
+A web node is two processes on one host:
+
+| Process | Listens | Does |
+| --- | --- | --- |
+| bstore gateway (`bstore s3d`) | loopback | verifies every answer against the token chain and every byte against its hash; serves from its own store first, then from advertising providers; keeps what it fetched |
+| `bweb` | the front server's upstream | maps a request to a site and a key; reads through the gateway; answers `GET` and `HEAD` |
+
+They speak S3 (Signature Version 4, path style) over loopback. A native read
+path, with bstore's reader as a library inside `bweb`, is planned
+([roadmap.md](roadmap.md)).
+
+## A read
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant R as Reader
+  participant F as Front (TLS)
+  participant B as bweb
+  participant G as bstore gateway
+  participant H as Overlay hosts
+  participant P as Providers
+  R->>F: GET https://www.example.com/docs/
+  F->>B: GET /docs/ (Host: www.example.com)
+  B->>B: site by Host; deny list (site); key docs/index.html
+  B->>G: S3 GetObject site-bucket/docs/index.html
+  G->>H: the bucket's latest token, the key's entry
+  H-->>G: token, proof into its map, entry
+  G->>G: token chain verified; entry proven; writer named by the owner
+  alt bytes held locally
+    G->>G: read from the node's own store
+  else not held
+    G->>P: blobs from advertisers, latest expiry first
+    P-->>G: blobs
+    G->>G: keep them (keep_fetched)
+  end
+  G->>G: every blob held to its hash
+  G-->>B: 200, ETag = content SHA-256
+  B->>B: deny list (root, sha256); header rules
+  B-->>F: 200
+  F-->>R: 200
+```
+
+What a reader can rely on:
+
+- No byte reaches `bweb` that the gateway has not held to its hash. A range
+  read checks each blob it needs; a whole read also checks the content hash.
+- The key is proven into the bucket's latest token, so a host cannot answer an
+  old version or invent a file.
+- The `ETag` is the content's SHA-256, so it is the same on every node that
+  serves the site.
+
+What fails, and how it is answered:
+
+| Failure | Answer |
+| --- | --- |
+| No host proves the key now; no provider serves its bytes; the header source does not answer; the gateway sheds load | the gateway answers `503`; `bweb` answers `503` with `Retry-After: 1` |
+| `bweb`'s own read slots stay full past `read_wait_ms` | `503` with `Retry-After: 1` |
+| The key is absent from the latest token | `404`, the site's error document |
+| An entry or its content fails its checks (the gateway refuses the object with `500`), or the gateway does not answer | `503` with `Retry-After: 5`: the object is never served |
+| The site, the object's root or its content hash is on the node's deny list | `451` |
+
+## A publish
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant P as Publisher
+  participant W as Writing gateway
+  participant N as Multicast plane
+  participant H as Overlay hosts
+  participant V as Providers on web nodes
+  participant O as Bucket owner
+  P->>W: S3 PutObject (each file)
+  W->>N: entry, pieces (once)
+  N->>H: entry
+  N->>V: pieces, entry
+  V->>V: closure verified; advertisement minted
+  V->>H: advertisement
+  O->>H: anchor: a token naming every change
+  Note over H,V: the new version is served once the token is mined
+```
+
+A file is written when its put returns and part of the site when the owner's
+next token names it. Until then every node serves the previous version, the
+same on every node.
+
+## How a node asks for a site
+
+A web node subscribes to a bucket's two topics: its records and its pieces.
+On the 1BSV network it asks for them through the topic interest protocol: its
+bridge announces the topics, and the edge serves them within the consumer's
+interest quota. No account change and no restart of the hosts is needed:
+
+```mermaid
+flowchart LR
+  E["Edge<br/>interest quota"] -->|"site topics, only if asked"| BR["Node's bridge"]
+  BR -->|"records"| EN["Overlay engine"]
+  BR -->|"pieces"| PR["Provider"]
+  PR --- GW["bstore gateway"] --> BW["bweb"]
+  BR -. "announces the topics" .-> E
+```
+
+Measured on the lab network: [performance.md](performance.md).
+
+## Trust and authority
+
+| Question | Answer |
+| --- | --- |
+| Who decides what a site contains | the bucket's owner: only entries a token anchors are served, and only writers the owner names |
+| Who may set a site's behavior | the bucket owner: a site's key is the bucket owner's key (a site record on bweb's own topic is the next step; today each node's configuration stands in for it) |
+| Who decides what a node serves | its operator: which sites it configures, and its deny list |
+| What a reader must trust | nothing on the node: every byte is held to a hash the owner's token commits to |
+| Whether the publisher is anonymous | no: pseudonymous, as any Bitcoin key. Every version is a mined transaction under the owner's key |
+
+## Limits today
+
+- Static sites. `GET` and `HEAD` only; no server-side code.
+- Reads are free. A paid site keeps its private content behind its own
+  traditional paywall, on its own origin.
+- A node's sites come from its configuration file. The site record, its own
+  topic and the hosting race are designed and not built.
+- Names are ordinary DNS records an operator sets. Certified addresses and a
+  dynamic DNS path come later.

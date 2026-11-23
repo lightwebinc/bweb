@@ -1,0 +1,45 @@
+# Roadmap
+
+bweb is built one step at a time; each step is proven in the lab before the
+next starts. Reads stay free throughout the first iteration.
+
+```mermaid
+flowchart LR
+  S0["0. A site through<br/>existing S3 web proxies"]:::done --> S1["1. The bweb server"]:::done
+  S1 --> S2["2. The site record<br/>on bweb's own topic"]
+  S2 --> S3["3. The serving<br/>advertisement"]
+  S3 --> S4["4. The hosting race<br/>and blind audits"]
+  S4 --> S5["5. Abuse report and<br/>action channels"]
+  S1 -.-> N["Native read path<br/>(no S3 hop)"]
+  S2 -.-> D["Dynamic naming<br/>(bdns)"]
+  classDef done fill:#e3f1e6,stroke:#3a8a4f,color:#1d2433
+```
+
+| Step | What | State |
+| --- | --- | --- |
+| 0 | A site served from a bstore bucket by a stock S3 web proxy: the path proven with nothing new | done |
+| 1 | The `bweb` server: sites by `Host`, index and error documents, header rules, the deny list | done, in the lab on three nodes |
+| 2 | The site record: a site's settings (names, index, error document, header rules) in a record signed by the bucket owner's key, on bweb's own topic, read by every node instead of its configuration file | designed |
+| 3 | The serving advertisement: a node announces which sites it serves, at which addresses | designed |
+| 4 | The hosting race: a publisher's bounty for serving, paid to nodes that pass blind audits made of ordinary reads | designed |
+| 5 | Abuse reporting and action over multicast channels, with the on-chain trail as evidence | designed |
+
+## Alongside
+
+| Item | Why | State |
+| --- | --- | --- |
+| A reading gateway that starts as a reader only | today it needs a provider or facade configured to start | to do |
+| Keep a key's proof until the next token | the cost of a small read is the proof at the hosts | to do |
+| The native read path | bstore's reader as a library inside `bweb`: one process, no S3 hop, no replay memory per key | to be decided after measurement |
+| Sites on demand | a node asks the hosts for a site's topics when its record names the node, with no configuration change; the engine side of this is built | next after step 2 |
+| Dynamic naming (bdns) | names bound to sites verifiably, and addresses that follow nodes | its own design, later |
+| Paid reads | x402 and BSV payments for content and for serving | after the first iteration |
+
+## Decided
+
+| Decision | |
+| --- | --- |
+| A separate binary and repository | bstore's contract and gateway stay unchanged; web hosting has its own records and tooling |
+| bweb's records on bweb's own topic | not bstore's |
+| A site's key is the bucket owner's key | the cloud pattern: one author for a site's content and settings; delegation later |
+| Reads free, private content behind the publisher's own paywall | the first iteration serves public sites only |

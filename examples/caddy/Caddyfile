@@ -1,0 +1,11 @@
+# Caddy in front of bweb: TLS certificates obtained automatically,
+# compression, and the Host header passed through unchanged (bweb selects the
+# site by it). One block per site name, or several names on one block.
+
+docs.example.com, www.docs.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8480 {
+		health_uri /.well-known/bweb/health
+		health_interval 10s
+	}
+}
