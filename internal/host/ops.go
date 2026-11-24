@@ -47,6 +47,13 @@ func (a *ops) readTip(ctx context.Context) {
 	}
 }
 
+// feeRoom is what a wallet coin must hold beyond the outputs it pays for:
+// the fee of any transaction made here, several times over. The payer's
+// own choice is the oldest coin above the fee floor, which a coin of
+// change a little over the floor satisfies and cannot pay with: asked for
+// by size, such a coin is passed over and stays for a merge.
+const feeRoom = 1000
+
 // outcome is what became of a transaction put on the settlement leg.
 type outcome int
 

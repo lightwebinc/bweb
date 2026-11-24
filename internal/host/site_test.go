@@ -127,6 +127,20 @@ func TestSiteMintAndUpdate(t *testing.T) {
 		t.Fatal("another bucket id was not refused")
 	}
 
+	// A second site from the same wallet: the first left a coin of change
+	// under a chain output's size, older than nothing else is small, and it
+	// is passed over.
+	second := docs
+	second.Hosts = []string{"second.example.com"}
+	site2, err := p.Mint(ctx, second)
+	if err != nil || site2 == site {
+		t.Fatalf("a second mint: %q %v (logs %v)", site2, err, r.logs)
+	}
+	if st2, _ := p.Site(site2); st2.Token == nil || len(st2.Taken) != 1 {
+		t.Fatalf("the second site: %+v", st2)
+	}
+	coins++
+
 	// Settings a record refuses are refused before anything is built.
 	bad := docs
 	bad.Hosts = []string{"Not A Host"}
@@ -136,7 +150,7 @@ func TestSiteMintAndUpdate(t *testing.T) {
 	if st2, _ := p.Site(site); st2.Seq != 1 || st2.Want != nil || st2.Next != nil {
 		t.Fatalf("a refused update left %+v", st2)
 	}
-	if _, err := p.Mint(ctx, bad); err == nil || len(p.Sites()) != 1 {
+	if _, err := p.Mint(ctx, bad); err == nil || len(p.Sites()) != 2 {
 		t.Fatalf("a bad mint: %v, sites %v", err, p.Sites())
 	}
 	if after, _ := h.Balance(); after != coins {

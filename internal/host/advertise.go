@@ -302,12 +302,12 @@ func (a *Advertiser) mint(ctx context.Context, site string, prev *Ad, until uint
 	// out of the wallet: bweb fund -txid with its transaction takes it
 	// back. Everything slow is done before the coin is taken.
 	payer := a.newPayer()
-	fee, err := payer.Take(ctx)
+	fee, err := payer.TakeAtLeast(ctx, 1+feeRoom)
 	if err != nil {
 		var none *producer.NoCoinError
 		if errors.As(err, &none) {
 			addr, _ := a.h.Address()
-			return fmt.Errorf("the wallet has no coin to pay for an advertisement (pay %s, then bweb fund): %w", addr, err)
+			return fmt.Errorf("the wallet has no coin of %d satoshis or more to pay for an advertisement (pay %s, then bweb fund): %w", 1+feeRoom, addr, err)
 		}
 		return err
 	}

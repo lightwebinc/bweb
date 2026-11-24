@@ -234,7 +234,7 @@ func (p *Publisher) Mint(ctx context.Context, s Settings) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tx, coin, err := p.build(ctx, func(fee mint.Input) (*transaction.Transaction, error) {
+	tx, coin, err := p.build(ctx, chainOutputSats, func(fee mint.Input) (*transaction.Transaction, error) {
 		change, err := w.Signer().FundScript()
 		if err != nil {
 			return nil, err
@@ -293,18 +293,19 @@ func (p *Publisher) Update(ctx context.Context, site string, s Settings) error {
 	return p.Advance(ctx, site)
 }
 
-// build takes a wallet coin and builds a transaction it pays for. The coin
-// is returned for the caller to record; until it is recorded a stop leaves
-// it out of the wallet (bweb fund -txid takes it back).
-func (p *Publisher) build(ctx context.Context, make func(fee mint.Input) (*transaction.Transaction, error)) (*transaction.Transaction, *bwallet.Output, error) {
+// build takes a wallet coin that can pay for outputs of sats satoshis and a
+// fee, and builds the transaction it pays for. The coin is returned for
+// the caller to record; until it is recorded a stop leaves it out of the
+// wallet (bweb fund -txid takes it back).
+func (p *Publisher) build(ctx context.Context, sats uint64, make func(fee mint.Input) (*transaction.Transaction, error)) (*transaction.Transaction, *bwallet.Output, error) {
 	p.readTip(ctx)
 	payer := p.newPayer()
-	fee, err := payer.Take(ctx)
+	fee, err := payer.TakeAtLeast(ctx, sats+feeRoom)
 	if err != nil {
 		var none *producer.NoCoinError
 		if errors.As(err, &none) {
 			addr, _ := p.h.Address()
-			return nil, nil, fmt.Errorf("the wallet has no coin (pay %s, then bweb fund): %w", addr, err)
+			return nil, nil, fmt.Errorf("the wallet has no coin of %d satoshis or more (pay %s, then bweb fund): %w", sats+feeRoom, addr, err)
 		}
 		return nil, nil, err
 	}
@@ -456,7 +457,7 @@ func (p *Publisher) buildToken(ctx context.Context, site string, st *SiteState) 
 		// The first token is paid for by the chain output it spends.
 		tx, err = mint.Transition(lock, 1, nil, spend, change, p.fees)
 	} else {
-		tx, coin, err = p.build(ctx, func(fee mint.Input) (*transaction.Transaction, error) {
+		tx, coin, err = p.build(ctx, 1, func(fee mint.Input) (*transaction.Transaction, error) {
 			return mint.Transition(lock, 1, &spend, fee, change, p.fees)
 		})
 	}
