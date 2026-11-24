@@ -100,18 +100,37 @@ func (h *Host) Close() { h.unlock() }
 
 // Open opens the wallet a configuration names and builds its chain view.
 // It reaches nothing.
-func Open(c web.HostConfig) (*Host, error) {
+func Open(c web.HostConfig) (*Host, error) { return open(c, "") }
+
+// OpenPublisher opens a publisher's wallet: the identity bweb init made
+// under its data directory, or, with identity_file, another identity (the
+// bucket owner's) over coin kept under the data directory.
+func OpenPublisher(c web.PublisherConfig) (*Host, error) { return open(c.HostConfig, c.IdentityFile) }
+
+func open(c web.HostConfig, identityFile string) (*Host, error) {
 	if c.Data == "" {
 		return nil, ErrNoHost
 	}
-	if _, err := os.Stat(WalletDir(c.Data)); err != nil {
+	if identityFile != "" {
+		if err := os.MkdirAll(WalletDir(c.Data), 0o700); err != nil {
+			return nil, err
+		}
+	} else if _, err := os.Stat(WalletDir(c.Data)); err != nil {
 		return nil, fmt.Errorf("wallet (run bweb init first): %w", err)
 	}
 	unlock, err := lock(c.Data)
 	if err != nil {
 		return nil, err
 	}
-	w, err := bwallet.Open(WalletDir(c.Data), Profile)
+	var w *bwallet.Embedded
+	if identityFile != "" {
+		var pool *bwallet.Pool
+		if pool, err = bwallet.OpenPool(WalletDir(c.Data), Profile); err == nil {
+			w, err = bwallet.OpenIdentity(identityFile, pool, Profile)
+		}
+	} else {
+		w, err = bwallet.Open(WalletDir(c.Data), Profile)
+	}
 	if err != nil {
 		unlock()
 		return nil, fmt.Errorf("wallet (run bweb init first): %w", err)

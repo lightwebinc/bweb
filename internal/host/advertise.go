@@ -17,7 +17,6 @@ import (
 	"github.com/lightwebinc/bcommon/funding"
 	"github.com/lightwebinc/bcommon/lookup"
 	"github.com/lightwebinc/bcommon/mint"
-	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/producer"
 	"github.com/lightwebinc/bcommon/publish"
 
@@ -122,12 +121,10 @@ func (st *State) save(data string) error {
 // topic. A site that stops being served is not renewed; its advertisement
 // runs out.
 type Advertiser struct {
-	h    *Host
+	ops
 	cfg  web.HostConfig
 	data string
 	st   *State
-	fees mint.Fees
-	tip  uint32
 
 	// Served answers the sites to advertise, ids in hex.
 	Served func() []string
@@ -137,10 +134,6 @@ type Advertiser struct {
 	// Now is the clock; Tick how often the advertiser looks (default 15 s).
 	Now  func() time.Time
 	Tick time.Duration
-	Logf func(string, ...any)
-	// Wait is how long a pass waits for one block (default settleWait) and
-	// Poll how often it asks (default a second).
-	Wait, Poll time.Duration
 
 	last map[string]string // the last line logged for a site
 }
@@ -157,20 +150,9 @@ func NewAdvertiser(ctx context.Context, h *Host, cfg web.HostConfig, engine stri
 	if err != nil {
 		return nil, err
 	}
-	a := &Advertiser{h: h, cfg: cfg, data: cfg.Data, st: st, fees: h.View.Fees(ctx), Served: served, Engine: engine,
-		Now: time.Now, Tick: 15 * time.Second, Logf: func(string, ...any) {}, Wait: settleWait, Poll: time.Second, last: map[string]string{}}
+	a := &Advertiser{ops: newOps(ctx, h), cfg: cfg, data: cfg.Data, st: st, Served: served, Engine: engine,
+		Now: time.Now, Tick: 15 * time.Second, last: map[string]string{}}
 	return a, nil
-}
-
-// newPayer is a payer for one transaction. A Payer remembers every coin it
-// took, and its GiveBack returns them all, spent ones included: one that
-// outlived a transaction would hand the wallet back coins the chain has
-// spent.
-func (a *Advertiser) newPayer() *producer.Payer {
-	signer := a.h.Wallet.Signer()
-	return &producer.Payer{Pool: a.h.Wallet.Pool, Keys: map[string]*bwallet.Signer{signer.IdentityHex(): signer},
-		Settler: a.h.View.Settler, Chain: a.h.View.Chain, Fees: a.fees, Tip: a.tip, Timeout: a.Wait, Poll: a.Poll,
-		Note: func(f string, args ...any) { a.Logf("bweb: wallet: "+f, args...) }}
 }
 
 // Ads is a copy of the advertisements held, by site.
@@ -199,9 +181,7 @@ func (a *Advertiser) Run(ctx context.Context) {
 // Pass does what is due once, a site at a time: finishes what a previous
 // run or pass left unmined or unpublished, then mints or renews.
 func (a *Advertiser) Pass(ctx context.Context) {
-	if tip, err := a.h.View.Tip.CurrentHeight(ctx); err == nil {
-		a.tip = tip
-	}
+	a.readTip(ctx)
 	sites := map[string]bool{}
 	for _, s := range a.Served() {
 		sites[s] = true
@@ -394,60 +374,26 @@ func (a *Advertiser) finish(ctx context.Context, site string, ad *Ad) error {
 	return a.settle(ctx, site, ad, tx)
 }
 
-// settleWait is how long one pass waits for one advertisement's block.
-// One that takes longer stays in the state and is taken up by the next
-// pass, so a slow block holds the other sites back by no more than this.
-const settleWait = time.Minute
-
-// settle puts tx on the settlement leg, waits for its block, takes its
-// change into the wallet and publishes it. Whatever the leg answers, the
-// chain decides what happened: a transaction with a proof is mined; one
-// with an input spent by another transaction, or that the leg says the
-// network refused, will never mine and is dropped; anything else is left
-// in the state for the next pass, which sends it again.
+// settle carries an advertisement's transaction through: sent, waited for,
+// its change taken, published. One the network will never mine is
+// dropped; one not mined yet stays in the state for the next pass.
 func (a *Advertiser) settle(ctx context.Context, site string, ad *Ad, tx *transaction.Transaction) error {
-	payer := a.newPayer()
-	mp, height, err := payer.SettleAndWait(ctx, "advertisement", tx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	mp, height, what, err := a.ops.settle(ctx, "advertisement", tx)
+	switch what {
+	case refusedForGood:
+		if derr := a.drop(ctx, site, ad); derr != nil {
+			return fmt.Errorf("advertisement %s was refused (%w) and is kept until the chain answers: %w", ad.Txid, err, derr)
 		}
-		// A leg may refuse a transaction it was sent before, though it
-		// mined: ask the chain.
-		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		pmp, pheight, perr := a.h.View.Chain.Proof(pctx, ad.Txid)
-		cancel()
-		switch {
-		case perr == nil && pmp != nil:
-			mp, height = pmp, pheight
-		case a.refused(ctx, tx, err):
-			if derr := a.drop(ctx, site, ad); derr != nil {
-				return fmt.Errorf("advertisement %s was refused (%w) and is kept until the chain answers: %w", ad.Txid, err, derr)
-			}
-			return fmt.Errorf("advertisement %s was refused and is dropped: %w", ad.Txid, err)
-		default:
-			return fmt.Errorf("advertisement %s is not mined yet: %w", ad.Txid, err)
-		}
+		return fmt.Errorf("advertisement %s was refused and is dropped: %w", ad.Txid, err)
+	case pending:
+		return fmt.Errorf("advertisement %s is not mined yet: %w", ad.Txid, err)
 	}
-	payer.Change(tx, height, mp)
 	ad.BumpHex, ad.Height, ad.Coin, ad.Renews = funding.BumpHex(mp), height, nil, nil
 	if err := a.st.save(a.data); err != nil {
 		return fmt.Errorf("state: %w", err)
 	}
 	a.say(site, "site %s: advertisement %s mined at height %d", site, ad.Txid, height)
 	return a.publish(ctx, site, ad)
-}
-
-// refused reports a transaction that will never mine: the settlement leg
-// or the wait said so, or the chain shows one of its inputs spent by
-// another transaction.
-func (a *Advertiser) refused(ctx context.Context, tx *transaction.Transaction, err error) bool {
-	if errors.Is(err, producer.ErrRefused) || errors.Is(err, publish.ErrArcadeRefused) || errors.Is(err, nodeapi.ErrDoubleSpent) {
-		return true
-	}
-	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return errors.Is(a.h.View.Chain.SpentElsewhere(sctx, tx), nodeapi.ErrDoubleSpent)
 }
 
 // drop forgets an advertisement that will never mine. Its coin returns to
@@ -460,17 +406,9 @@ func (a *Advertiser) refused(ctx context.Context, tx *transaction.Transaction, e
 func (a *Advertiser) drop(ctx context.Context, site string, ad *Ad) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	returnCoin := false
-	if ad.Coin != nil {
-		spent, err := a.spent(ctx, ad, ad.Coin.TxID, ad.Coin.Vout)
-		if err != nil {
-			return fmt.Errorf("its coin %s:%d: %w", ad.Coin.TxID, ad.Coin.Vout, err)
-		}
-		returnCoin = !spent
-	}
 	prev := ad.Renews
 	if prev != nil {
-		spent, err := a.spent(ctx, ad, prev.Txid, prev.Vout)
+		spent, err := a.spent(ctx, ad.Txid, prev.Txid, prev.Vout)
 		if err != nil {
 			return fmt.Errorf("the advertisement it renews: %w", err)
 		}
@@ -478,10 +416,10 @@ func (a *Advertiser) drop(ctx context.Context, site string, ad *Ad) error {
 			prev = nil
 		}
 	}
-	if returnCoin {
-		if err := a.h.Wallet.Pool.Return(*ad.Coin); err != nil {
-			return fmt.Errorf("returning its coin to the wallet: %w", err)
-		}
+	// The chain has answered for what it renews: now the coin, then the
+	// state. Returning a coin twice changes nothing.
+	if err := a.returnCoin(ctx, ad.Txid, ad.Coin); err != nil {
+		return err
 	}
 	if prev != nil {
 		a.st.Ads[site] = prev
@@ -492,23 +430,6 @@ func (a *Advertiser) drop(ctx context.Context, site string, ad *Ad) error {
 		return fmt.Errorf("state: %w", err)
 	}
 	return nil
-}
-
-// spent reports whether a mined transaction spent an output that the
-// dropped advertisement ad spends. A spend by ad itself is none. A spend by
-// another transaction that has not mined is not known yet, and an error.
-func (a *Advertiser) spent(ctx context.Context, ad *Ad, txid string, vout uint32) (bool, error) {
-	by, err := a.h.View.Chain.Spender(ctx, txid, vout)
-	if err != nil {
-		return false, fmt.Errorf("whether it is spent: %w", err)
-	}
-	if by == "" || by == ad.Txid {
-		return false, nil
-	}
-	if mp, _, err := a.h.View.Chain.Proof(ctx, by); err != nil || mp == nil {
-		return false, fmt.Errorf("spent by %s, which has not mined", by)
-	}
-	return true, nil
 }
 
 // adHeld asks the engine whether it holds the advertisement.
