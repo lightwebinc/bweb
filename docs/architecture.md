@@ -137,8 +137,8 @@ Measured on the lab network: [performance.md](performance.md).
   traditional paywall, on its own origin.
 - A node serves the sites its configuration names, with settings from each
   site's record or from the file ([configuration.md](configuration.md)). The
-  hosting terms, serving advertisement and outcome records are admitted by
-  the overlay module ([spec.md](spec.md)); advertising and the hosting race
-  are next.
+  node advertises the sites it serves. The hosting terms and outcome records
+  are admitted by the overlay module ([spec.md](spec.md)); the hosting race
+  itself is next.
 - Names are ordinary DNS records an operator sets. Certified addresses and a
   dynamic DNS path come later.

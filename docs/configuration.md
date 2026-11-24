@@ -220,6 +220,55 @@ bweb help | bweb version
 
 Serving does not use the wallet: a node with no `host` block serves as before.
 
+### Advertising
+
+With `host.url` set, the node advertises each site it serves from its record
+([spec.md](spec.md) section 4): a mined record under the node's key that
+says where the site is served, which a publisher's hosting race and an
+auditor read.
+
+```json
+"host": {
+  "data": "/var/lib/bweb",
+  "network": "main",
+  "url": "https://node1.example.net",
+  "location": "LAX",
+  "country": "US",
+  "subdivision": "US-CA"
+}
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `host.url` | to advertise | | where readers and auditors reach this node: a scheme, a host and optionally a port, nothing else. Needs `engine.url` |
+| `host.location` | with `host.url` | | the node's IATA metro code, three upper-case letters |
+| `host.country` | with `host.url` | | ISO 3166-1 alpha-2 |
+| `host.subdivision` | no | none | ISO 3166-2, in that country (`US-CA`) |
+| `host.advertise` | no | `terms` | `terms`: advertise a site only while it has hosting terms open. `always`: every site served |
+| `host.term_seconds` | no | `86400` | how long an advertisement lasts. From 600 to a year |
+| `host.renew_before_seconds` | no | a quarter of the term | how long before its expiry an advertisement is renewed |
+
+What the node does, by itself:
+
+| When | It |
+| --- | --- |
+| A served site has no advertisement (and, with `terms`, has terms open) | mints one, in a transaction of its own paid by one wallet coin; the change returns to the wallet |
+| An advertisement is within `renew_before_seconds` of its expiry | renews it with a successor that spends it, so it keeps its place in a race |
+| `host.url` or the location changes | renews at once, saying the new values |
+| A transaction mines | submits it, alone with its proof, to the site's topic at the engine |
+| A site stops being served (closed, not public, taken out of the file) | stops renewing; the advertisement runs out at its expiry |
+| The wallet has no coin | logs the address to pay and mints nothing |
+
+Each transaction is written to `ads.json` in the data directory, with the
+coin it spends, before it is sent. A node stopped at any point finishes at
+its next start: it sends the transaction again, waits for its block, takes
+the change and publishes. While a node that advertises is running it holds
+the wallet, so `bweb address` and `bweb fund` are refused until it stops.
+
+An advertisement costs its miner fee: a first one is about 450 bytes and a
+renewal about 560, each 100 satoshis at the default policy (its floor). At a
+day's term a site costs a node about 100 satoshis a day.
+
 ## The deny list
 
 What this node refuses to serve, one entry a line. Blank lines and lines

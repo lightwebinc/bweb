@@ -18,7 +18,12 @@ until 1.0, a minor release may change the configuration.
 
 - The host's wallet: a `host` block (the data directory and bstore's chain
   keys) and the commands `bweb init`, `bweb address` and `bweb fund`. The
-  wallet pays for the serving advertisements a later release mints.
+  wallet pays for the node's serving advertisements.
+- Serving advertisements: with `host.url`, the node mints an advertisement
+  for each record site it serves (by default only while the site has hosting
+  terms open), renews it before it expires by a successor that spends it,
+  and publishes it to the site's topic at the engine. Every transaction is
+  on disk before it is sent, so a stopped node finishes at its next start.
 
 ### Changed
 
