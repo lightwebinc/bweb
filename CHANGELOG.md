@@ -3,6 +3,16 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Added
+
+- A site read from its record: a `sites` entry with no `bucket` names a site
+  id, and the server takes the bucket, names, index and error documents,
+  public flag and header rules from the site's latest token, asked of the
+  node's own engine (`engine.url`) every `engine.refresh_ms`. A new token is
+  served with no restart ([docs/configuration.md](docs/configuration.md)).
+
 ## 0.2.0 - 2026-11-24
 
 ### Added

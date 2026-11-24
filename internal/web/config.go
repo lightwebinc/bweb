@@ -4,9 +4,11 @@
 package web
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -21,9 +23,23 @@ type Config struct {
 	// DenyFile is a list of what this server refuses to serve, one entry a
 	// line (see Deny). Optional.
 	DenyFile string `json:"deny_file,omitempty"`
-	// Sites are the sites served. Until a site's settings are read from its
-	// own record, this file stands in for them.
+	// Engine names the node's own overlay engine, where a site's record is
+	// read from. Required when a site names no bucket.
+	Engine EngineConfig `json:"engine,omitzero"`
+	// Sites are the sites served. A site that names a bucket takes its
+	// settings from this file. A site that names none is read from its
+	// record (docs/spec.md section 2): its id is the site id, 64 lower-case
+	// hex digits, and everything but hosts comes from the record.
 	Sites []Site `json:"sites"`
+}
+
+// EngineConfig names the overlay engine on the same host.
+type EngineConfig struct {
+	// URL is the engine's base URL, such as http://127.0.0.1:8280.
+	URL string `json:"url,omitempty"`
+	// RefreshMS is how often each site's record is read again (default
+	// 2000): how soon a new token's settings are served.
+	RefreshMS int `json:"refresh_ms,omitempty"`
 }
 
 // StoreConfig names an S3 endpoint: the node's bstore gateway.
@@ -46,12 +62,16 @@ type StoreConfig struct {
 // Site is one site's settings: the S3 website configuration, with the
 // names it answers to and the bucket it reads.
 type Site struct {
-	ID     string   `json:"id"`     // the site identifier
-	Hosts  []string `json:"hosts"`  // the names it answers to, lower case, no port
-	Bucket string   `json:"bucket"` // the bucket's S3 name
-	Index  string   `json:"index"`  // the index document suffix, "index.html"
-	Error  string   `json:"error"`  // the error document key, "404.html"; optional
-	Public bool     `json:"public"` // only a public site is served
+	ID string `json:"id"` // the site identifier; the site id in hex when read from its record
+	// Hosts are the names it answers to, lower case, no port. For a site
+	// read from its record they are optional: given, they are the names
+	// this node binds to the site, whatever the record claims; omitted,
+	// the record's names are used.
+	Hosts  []string `json:"hosts,omitempty"`
+	Bucket string   `json:"bucket,omitempty"` // the bucket's S3 name; empty to read the site from its record
+	Index  string   `json:"index"`            // the index document suffix, "index.html"
+	Error  string   `json:"error"`            // the error document key, "404.html"; optional
+	Public bool     `json:"public"`           // only a public site is served
 	// Headers are response headers set by path, first match of each name
 	// wins, in order.
 	Headers []HeaderRule `json:"headers,omitempty"`
@@ -105,12 +125,21 @@ func (c *Config) check() error {
 		return errors.New("store: max_reads and read_wait_ms are not negative")
 	}
 	seen := map[string]string{}
+	ids := map[string]bool{}
 	for i := range c.Sites {
 		s := &c.Sites[i]
-		if s.ID == "" || s.Bucket == "" || len(s.Hosts) == 0 {
+		if ids[s.ID] && s.ID != "" {
+			return fmt.Errorf("site %s is named twice", s.ID)
+		}
+		ids[s.ID] = true
+		if s.Bucket == "" {
+			if err := c.checkRecordSite(s); err != nil {
+				return err
+			}
+		} else if s.ID == "" || len(s.Hosts) == 0 {
 			return fmt.Errorf("site %d: id, bucket and at least one host are required", i)
 		}
-		if s.Index == "" {
+		if s.Index == "" && s.Bucket != "" {
 			s.Index = "index.html"
 		}
 		if strings.Contains(s.Index, "/") {
@@ -133,6 +162,43 @@ func (c *Config) check() error {
 		}
 	}
 	return nil
+}
+
+// checkRecordSite checks a site that is read from its record.
+func (c *Config) checkRecordSite(s *Site) error {
+	if _, ok := siteID(s.ID); !ok {
+		return fmt.Errorf("site %q: a site with no bucket is read from its record, and its id is the site id, 64 lower-case hex digits", s.ID)
+	}
+	if s.Hosts != nil && len(s.Hosts) == 0 {
+		return fmt.Errorf("site %s: hosts is empty; omit it to use the record's names", s.ID)
+	}
+	if s.Index != "" || s.Error != "" || s.Public || len(s.Headers) != 0 {
+		return fmt.Errorf("site %s: index, error, public and headers come from the site's record; set them only with a bucket", s.ID)
+	}
+	u, err := url.Parse(c.Engine.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("site %s is read from its record: engine.url must be the node's engine, an http URL", s.ID)
+	}
+	if c.Engine.RefreshMS == 0 {
+		c.Engine.RefreshMS = 2000
+	}
+	if c.Engine.RefreshMS < 100 {
+		return errors.New("engine: refresh_ms is at least 100")
+	}
+	return nil
+}
+
+// siteID reads a site id in lower-case hex.
+func siteID(s string) (id [32]byte, ok bool) {
+	if len(s) != 64 || strings.ToLower(s) != s {
+		return id, false
+	}
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		return id, false
+	}
+	copy(id[:], b)
+	return id, true
 }
 
 // settable reports whether a header rule may set name: never the headers
