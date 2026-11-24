@@ -10,17 +10,17 @@ import (
 const (
 	TKMagic     = 0
 	TKSite      = 1  // the site, 32 bytes
-	TKTxid      = 2  // the hosting output's transaction, hash byte order
-	TKVout      = 3  // its output index
-	TKSatoshis  = 4  // its value: what the race pays out, all of it
-	TKT         = 5  // servers that must pass before any is paid
-	TKK         = 6  // servers paid, by rank
-	TKTerm      = 7  // seconds a paid server must stay advertised and serving
-	TKDeadline  = 8  // blocks after the hosting output mines when its owner may reclaim it unpaid
-	TKCheckC    = 9  // samples in a serving challenge
-	TKFirstByte = 10 // the most milliseconds a sample's first byte may take
-	TKCreated   = 11 // Unix seconds, the publisher's claim
-	TKLast      = TKCreated
+	TKVout      = 2  // the hosting output's index in the terms' own transaction
+	TKSatoshis  = 3  // its value: what the race pays out, all of it
+	TKT         = 4  // servers that must pass before any is paid
+	TKK         = 5  // servers paid, by rank
+	TKTerm      = 6  // seconds a paid server must stay advertised and serving
+	TKDeadline  = 7  // blocks after the hosting output mines when its owner may reclaim it unpaid
+	TKCheckC    = 8  // samples in a serving challenge
+	TKFirstByte = 9  // the most milliseconds a sample's first byte may take
+	TKCreated   = 10 // Unix seconds, the publisher's claim
+	TKOwner     = 11 // the publisher's key, 33 bytes: it signs the record and locks the hosting output
+	TKLast      = TKOwner
 )
 
 // Bounds on the race a terms record names.
@@ -35,10 +35,11 @@ const (
 )
 
 // Terms is a publisher's offer to pay the first K servers that pass a
-// serving challenge, from one hosting output, for one term of a site.
+// serving challenge, from one hosting output, for one term of a site. The
+// hosting output is output Vout of the transaction that carries the record:
+// a record cannot name its own transaction's id.
 type Terms struct {
 	Site      [32]byte
-	Txid      [32]byte
 	Vout      uint32
 	Satoshis  uint64
 	T, K      uint64
@@ -47,6 +48,7 @@ type Terms struct {
 	CheckC    uint64
 	FirstByte uint64
 	Created   uint64
+	Owner     []byte
 	Extra     cbor.Map
 }
 
@@ -54,7 +56,6 @@ func (t *Terms) fields() cbor.Map {
 	return cbor.Map{
 		{Key: uint64(TKMagic), Val: MagicTerms},
 		{Key: uint64(TKSite), Val: b32(t.Site)},
-		{Key: uint64(TKTxid), Val: b32(t.Txid)},
 		{Key: uint64(TKVout), Val: uint64(t.Vout)},
 		{Key: uint64(TKSatoshis), Val: t.Satoshis},
 		{Key: uint64(TKT), Val: t.T},
@@ -64,6 +65,7 @@ func (t *Terms) fields() cbor.Map {
 		{Key: uint64(TKCheckC), Val: t.CheckC},
 		{Key: uint64(TKFirstByte), Val: t.FirstByte},
 		{Key: uint64(TKCreated), Val: t.Created},
+		{Key: uint64(TKOwner), Val: append([]byte(nil), t.Owner...)},
 	}
 }
 
@@ -87,9 +89,6 @@ func DecodeTerms(raw []byte) (*Terms, error) {
 	}
 	t := &Terms{Extra: f.Extra}
 	if t.Site, err = read32(f, TKSite); err != nil {
-		return nil, err
-	}
-	if t.Txid, err = read32(f, TKTxid); err != nil {
 		return nil, err
 	}
 	v, err := f.Uint(TKVout, 0, 1<<32-1)
@@ -119,6 +118,9 @@ func DecodeTerms(raw []byte) (*Terms, error) {
 		return nil, err
 	}
 	if t.Created, err = f.Uint(TKCreated, 0, MaxSafe); err != nil {
+		return nil, err
+	}
+	if t.Owner, err = readKey33(f, TKOwner); err != nil {
 		return nil, err
 	}
 	if t.T > t.K {

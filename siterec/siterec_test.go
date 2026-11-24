@@ -36,8 +36,8 @@ func site() *Site {
 }
 
 func terms() *Terms {
-	return &Terms{Site: h32(1), Txid: h32(9), Vout: 0, Satoshis: 30000, T: 2, K: 3,
-		Term: 7 * 24 * 3600, Deadline: 1008, CheckC: 16, FirstByte: 2000, Created: 1795549580}
+	return &Terms{Site: h32(1), Vout: 0, Satoshis: 30000, T: 2, K: 3,
+		Term: 7 * 24 * 3600, Deadline: 1008, CheckC: 16, FirstByte: 2000, Created: 1795549580, Owner: key33(7)}
 }
 
 func ad() *Advertisement {
@@ -245,5 +245,21 @@ func TestSameChain(t *testing.T) {
 	b.Owner = key33(8)
 	if SameChain(a, b) {
 		t.Fatal("another owner continued the chain")
+	}
+}
+
+// Every label Reasons lists is one Reason gives.
+func TestReasonsCoverRefusals(t *testing.T) {
+	have := map[string]bool{}
+	for _, s := range Reasons() {
+		if have[s] {
+			t.Fatalf("%s twice", s)
+		}
+		have[s] = true
+	}
+	for _, e := range reasons {
+		if !have[Reason(e.err)] {
+			t.Fatalf("%v", e.err)
+		}
 	}
 }
