@@ -51,6 +51,7 @@ More in [examples/config](../examples/config).
 | `deny_file` | no | none | a deny list, re-read when it changes ([below](#the-deny-list)). A file named here must exist at start, even empty |
 | `sites` | no | none | the sites served. A server with none answers only its health path |
 | `engine` | with a site read from its record | | the node's own overlay engine ([below](#sites-read-from-their-records)) |
+| `host` | no | none | the node's wallet and its view of the chain ([below](#the-hosts-wallet)) |
 
 ## Store
 
@@ -173,6 +174,51 @@ not to redirects, refusals, failures or a plain `404`.
 A rule may not set the headers that describe the bytes: `Content-Length`,
 `Content-Range`, `ETag`, `Accept-Ranges`, `Transfer-Encoding`, `Connection` or
 `Date`. A configuration that tries is refused at start.
+
+## The host's wallet
+
+A node that advertises the sites it serves pays a miner fee for each
+advertisement from a wallet of its own. The wallet is created once, funded by
+an ordinary payment, and never leaves the node.
+
+```json
+"host": {
+  "data": "/var/lib/bweb",
+  "network": "main"
+}
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `host.data` | with any `host` key | | the directory that holds the wallet and the host's state. Mode `0700`: it holds a private key. Back it up. One process holds it at a time: a command run while a node that uses the wallet is serving is refused, so stop the node to fund it |
+| `host.network` | with `host.data` | | `main`, `test` or `regtest` |
+| `host.chain` | on regtest | `woc:<network>` | the chain view: `woc:main`, `woc:test` or `asset:URL` (a node's asset API) |
+| `host.settle` | on regtest | the network's public arcade | where transactions are broadcast: `arcade:URL`, `arc:URL` or `rpc:URL` |
+| `host.headers` | on regtest | `woc:<network>` | the header source every proof is checked against |
+| `host.arcade_key` | no | none | the bearer token of an arcade or ARC leg |
+| `host.rpc_user`, `host.rpc_pass_file` | no | none | credentials of an `rpc:` leg |
+| `host.fee` | no | 100 satoshis per 1,000 bytes | the miner fee policy |
+
+The chain keys are bstore's and mean the same
+([bstore docs/provider.md](https://github.com/lightwebinc/bstore/blob/main/docs/provider.md)).
+
+```bash
+bweb init -data /var/lib/bweb                       # once; prints the identity key
+bweb address -config /etc/bweb/bweb.json            # the identity key, the fund address, the balance
+bweb fund -config /etc/bweb/bweb.json -txid <txid>  # take a mined payment to the fund address
+bweb fund -config /etc/bweb/bweb.json -beef pay.beef  # or a payment a wallet handed over as BEEF
+bweb help | bweb version
+```
+
+| Command | What it does |
+| --- | --- |
+| `init` | creates the wallet under `-data`; refuses a directory that holds one |
+| `address` | prints the identity key (what the node's advertisements name), the address to pay, and what the wallet holds |
+| `fund -txid` | fetches the payment with its proof, checks the proof against the headers, and takes the outputs that pay the fund address. Taking a payment twice adds nothing |
+| `fund -beef` | the same for a payment handed over as BEEF; one not mined yet waits in the wallet until it mines (`-refuse-unmined` refuses it) |
+| `fund -blocks N` | mines `N` blocks to the fund address: only on a regtest chain you run |
+
+Serving does not use the wallet: a node with no `host` block serves as before.
 
 ## The deny list
 
