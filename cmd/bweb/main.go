@@ -37,10 +37,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("bweb: deny list: %v", err)
 	}
-	srv := &http.Server{Addr: cfg.Listen, Handler: web.NewServer(cfg, store, deny),
+	handler := web.NewServer(cfg, store, deny)
+	srv := &http.Server{Addr: cfg.Listen, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if rec := web.NewRecords(cfg, handler); rec != nil {
+		log.Printf("bweb: %d site(s) read from their records at %s", len(rec.Sites()), cfg.Engine.URL)
+		go rec.Run(ctx)
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

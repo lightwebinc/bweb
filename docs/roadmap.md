@@ -6,7 +6,7 @@ next starts. Reads stay free throughout the first iteration.
 ```mermaid
 flowchart LR
   S0["0. A site through<br/>existing S3 web proxies"]:::done --> S1["1. The bweb server"]:::done
-  S1 --> S2["2. The site record<br/>on the site's own topic"]
+  S1 --> S2["2. The site record<br/>on the site's own topic"]:::done
   S2 --> S3["3. The serving<br/>advertisement"]
   S3 --> S4["4. The hosting race<br/>and blind audits"]
   S4 --> S5["5. Abuse report and<br/>action channels"]
@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- | --- |
 | 0 | A site served from a bstore bucket by a stock S3 web proxy: the path proven with nothing new | done |
 | 1 | The `bweb` server: sites by `Host`, index and error documents, header rules, the deny list | done, in the lab on three nodes |
-| 2 | The site record: a site's settings (names, index, error document, header rules) in a record signed by the bucket owner's key, on the site's own topic (`tm_bweb_<site id>`), read by every node instead of its configuration file | records and the overlay module built ([spec.md](spec.md)); the server does not read them yet |
+| 2 | The site record: a site's settings (names, index, error document, header rules) in a record signed by the bucket owner's key, on the site's own topic (`tm_bweb_<site id>`), read by every node instead of its configuration file | done: records, the overlay module ([spec.md](spec.md)), and the server reads a site's settings from its record |
 | 3 | The serving advertisement: a node announces which sites it serves, at which addresses | the record and its admission built; minting it is next |
 | 4 | The hosting race: a publisher's bounty for serving, paid to nodes that pass blind audits made of ordinary reads | the terms and outcome records and their admission built; the race client is not |
 | 5 | Abuse reporting and action over multicast channels, with the on-chain trail as evidence | designed |

@@ -125,7 +125,7 @@ Measured on the lab network: [performance.md](performance.md).
 | Question | Answer |
 | --- | --- |
 | Who decides what a site contains | the bucket's owner: only entries a token anchors are served, and only writers the owner names |
-| Who may set a site's behavior | the bucket owner: a site's key is the bucket owner's key (the site record, on the site's own topic, is specified and admitted by the overlay module; until the server reads it, each node's configuration stands in for it) |
+| Who may set a site's behavior | the bucket owner: a site's key is the bucket owner's key (its site record, on the site's own topic; a node may still keep a site's settings in its own file) |
 | Who decides what a node serves | its operator: which sites it configures, and its deny list |
 | What a reader must trust | nothing on the node: every byte is held to a hash the owner's token commits to |
 | Whether the publisher is anonymous | no: pseudonymous, as any Bitcoin key. Every version is a mined transaction under the owner's key |
@@ -135,9 +135,10 @@ Measured on the lab network: [performance.md](performance.md).
 - Static sites. `GET` and `HEAD` only; no server-side code.
 - Reads are free. A paid site keeps its private content behind its own
   traditional paywall, on its own origin.
-- A node's sites come from its configuration file. The records (site, hosting
-  terms, serving advertisement, outcome) and the overlay module that admits
-  them are built ([spec.md](spec.md)); the server reading them, advertising
-  and the hosting race are next.
+- A node serves the sites its configuration names, with settings from each
+  site's record or from the file ([configuration.md](configuration.md)). The
+  hosting terms, serving advertisement and outcome records are admitted by
+  the overlay module ([spec.md](spec.md)); advertising and the hosting race
+  are next.
 - Names are ordinary DNS records an operator sets. Certified addresses and a
   dynamic DNS path come later.

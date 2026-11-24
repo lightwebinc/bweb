@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,7 +25,7 @@ const writeIdle = 30 * time.Second
 
 // Server answers readers.
 type Server struct {
-	sites    map[string]*Site // by host
+	sites    atomic.Pointer[map[string]*Site] // by host
 	store    Store
 	deny     *Deny
 	logf     func(string, ...any)
@@ -54,13 +55,29 @@ func (o *oncePerSecond) allow(now time.Time) int {
 
 // NewServer is a server for the sites of c, reading from store.
 func NewServer(c *Config, store Store, deny *Deny) *Server {
-	s := &Server{sites: map[string]*Site{}, store: store, deny: deny, logf: log.Printf}
+	s := &Server{store: store, deny: deny, logf: log.Printf}
+	var static []*Site
 	for i := range c.Sites {
-		for _, h := range c.Sites[i].Hosts {
-			s.sites[h] = &c.Sites[i]
+		if c.Sites[i].Bucket != "" {
+			static = append(static, &c.Sites[i])
 		}
 	}
+	s.SetSites(static)
 	return s
+}
+
+// SetSites replaces the sites served, by host. A name two sites carry goes
+// to the first. Requests in flight finish on the site they started with.
+func (s *Server) SetSites(sites []*Site) {
+	m := map[string]*Site{}
+	for _, site := range sites {
+		for _, h := range site.Hosts {
+			if _, taken := m[h]; !taken {
+				m[h] = site
+			}
+		}
+	}
+	s.sites.Store(&m)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +93,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	site := s.sites[hostOf(r.Host)]
+	site := (*s.sites.Load())[hostOf(r.Host)]
 	if site == nil || !site.Public {
 		http.Error(w, "no such site", http.StatusNotFound)
 		return

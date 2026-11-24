@@ -50,6 +50,7 @@ More in [examples/config](../examples/config).
 | `listen` | yes | | the address and port `bweb` answers on. Normally loopback or a private address, with the front server in front of it |
 | `deny_file` | no | none | a deny list, re-read when it changes ([below](#the-deny-list)). A file named here must exist at start, even empty |
 | `sites` | no | none | the sites served. A server with none answers only its health path |
+| `engine` | with a site read from its record | | the node's own overlay engine ([below](#sites-read-from-their-records)) |
 
 ## Store
 
@@ -80,6 +81,45 @@ and how its keys map to pages.
 | `error` | no | none | the key of the document served with a `404`. Without one, a plain `404` |
 | `public` | no | `false` | only a public site is served; a site with `false` answers `404` as if it were absent. A switch to take a site down on this node without removing it |
 | `headers` | no | none | response header rules ([below](#header-rules)) |
+
+### Sites read from their records
+
+A site entry with no `bucket` is read from the site's record: the token its
+owner mints and updates ([spec.md](spec.md) section 2). The record carries
+the bucket, the names, the index and error documents, the public flag and the
+header rules, so the node's file names only the site:
+
+```json
+"engine": {"url": "http://127.0.0.1:8280"},
+"sites": [
+  {"id": "5f1c3a9e0b7d42688f2e6a1c9d04b3e75a8c1f60e2d94b7a3c5e8f10926d4b7c"},
+  {"id": "a04e7c2b915d38f66b0a4e1d7c93f2585e1b6d40c8a72f39d15e0b84c6a9f3e2", "hosts": ["www.example.org"]}
+]
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `engine.url` | yes | | the node's own overlay engine, with bweb's module mounted and the site in `BWEB_SITES` |
+| `engine.refresh_ms` | no | `2000` | how often each record is read again: how soon a new token's settings are served. At least 100 |
+| `id` | yes | | the site id, 64 lower-case hex digits. It is also what `site:` entries in the deny list name |
+| `hosts` | no | the record's | the names this node binds to the site. Given, they replace the names the record claims |
+
+`index`, `error`, `public` and `headers` may not be set on such an entry.
+
+| Situation | What the node does |
+| --- | --- |
+| The owner mints a new token | serves its settings within `refresh_ms`, with no restart |
+| The site has no token yet, or its owner closed it | does not serve it (`404`) |
+| The record says `public: false` | does not serve it (`404`) |
+| The engine does not answer | keeps serving the last settings it read |
+| Two records claim one name and the file binds it to neither | serves the name for neither: a name in a record is a claim, not ownership. Bind it with `hosts` |
+| A site of the file and a record claim one name | the file's site keeps it |
+
+The engine admitted each token against the chain's headers, and it is the
+node's own, asked over loopback. `bweb` checks that a token is the site's (its
+id, its owner's lock and signature) and does not check its proof again. The
+node's gateway must serve the record's bucket under its S3 name with the
+owner and bucket id the record names; `bweb` cannot check that through S3.
 
 ### Header rules
 
