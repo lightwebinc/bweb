@@ -7,10 +7,18 @@
   },
   "engine": {
     "url": "http://127.0.0.1:8280",
-    "refresh_ms": 2000
+    "refresh_ms": 2000,
+    "ask_topics": true
   },
   "sites": [
-    {"id": "5f1c3a9e0b7d42688f2e6a1c9d04b3e75a8c1f60e2d94b7a3c5e8f10926d4b7c"},
-    {"id": "a04e7c2b915d38f66b0a4e1d7c93f2585e1b6d40c8a72f39d15e0b84c6a9f3e2", "hosts": ["www.example.org"]}
+    {
+      "id": "5f1c3a9e0b7d42688f2e6a1c9d04b3e75a8c1f60e2d94b7a3c5e8f10926d4b7c"
+    },
+    {
+      "id": "a04e7c2b915d38f66b0a4e1d7c93f2585e1b6d40c8a72f39d15e0b84c6a9f3e2",
+      "hosts": [
+        "www.example.org"
+      ]
+    }
   ]
 }

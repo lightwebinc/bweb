@@ -2,14 +2,17 @@ package web
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
+	"github.com/lightwebinc/bcommon/engineask"
 	"github.com/lightwebinc/bcommon/lookup"
 	"github.com/lightwebinc/bstore/storerec"
 
@@ -37,6 +40,10 @@ type Records struct {
 	watched []*watched
 	ask     func(ctx context.Context, site string) ([]lookup.Output, error)
 	logf    func(string, ...any)
+	// askTTL is the lifetime of a topic ask, or 0 not to ask. keep starts
+	// what keeps an ask alive until its context ends.
+	askTTL time.Duration
+	keep   func(ctx context.Context, a *engineask.Asker)
 }
 
 // watched is one site read from its record.
@@ -46,6 +53,13 @@ type watched struct {
 	hosts []string // the names the configuration binds, or none for the record's
 	site  *Site    // the settings served now, or nil
 	state string   // the last outcome logged
+	// bucket is the record's bucket as the engine's settings name it,
+	// "<name>:<owner>:<id>", or "" before a record is read. It outlives a
+	// closed site, so the bucket's topics are not dropped and asked for
+	// again when a token is late.
+	bucket string
+	asked  string             // the ask in force, as its settings
+	stop   context.CancelFunc // ends that ask's refreshes
 }
 
 // NewRecords watches the record sites of c for srv. It returns nil when c
@@ -65,7 +79,39 @@ func NewRecords(c *Config, srv *Server) *Records {
 		return nil
 	}
 	r.ask = r.lookup
+	if c.Engine.AskTopics {
+		r.askTTL = time.Duration(c.Engine.AskTTLSeconds) * time.Second
+		r.keep = func(ctx context.Context, a *engineask.Asker) { go a.Run(ctx) }
+	}
 	return r
+}
+
+// askFor keeps the engine carrying w's topics: the site's own from the
+// start, so its record can arrive, and its bucket's two once a record
+// names the bucket. One ask a site, id bweb-<site>; a change replaces it
+// at once under the same id. An ask is never withdrawn: a restart asks
+// again within its lifetime, and a site taken out of the file lapses.
+func (r *Records) askFor(ctx context.Context, w *watched) {
+	if r.askTTL == 0 {
+		return
+	}
+	settings := map[string][]string{"OVERLAY_TOPICS": {siterec.Topic(w.id)}, "BWEB_SITES": {w.hex}}
+	if w.bucket != "" {
+		name, _, _ := strings.Cut(w.bucket, ":")
+		settings["OVERLAY_TOPICS"] = append(settings["OVERLAY_TOPICS"], storerec.RecordsTopic(name), storerec.BlobTopic(name))
+		settings["BSTORE_BUCKETS"] = []string{name}
+		settings["BSTORE_SERVED"] = []string{w.bucket}
+	}
+	key := fmt.Sprint(settings)
+	if key == w.asked {
+		return
+	}
+	if w.stop != nil {
+		w.stop()
+	}
+	actx, stop := context.WithCancel(ctx)
+	w.asked, w.stop = key, stop
+	r.keep(actx, &engineask.Asker{URL: r.engine, ID: "bweb-" + w.hex, TTL: r.askTTL, Settings: settings, Logf: r.logf})
 }
 
 // Sites are the ids of the sites read from their records, in hex.
@@ -95,9 +141,10 @@ func (r *Records) Run(ctx context.Context) {
 // Poll reads every site's record once and serves what it found.
 func (r *Records) Poll(ctx context.Context) {
 	type result struct {
-		site *Site
-		seq  uint64
-		err  error
+		site   *Site
+		seq    uint64
+		bucket string
+		err    error
 	}
 	// Asked together: an engine that hangs costs one timeout a cycle, not
 	// one a site.
@@ -107,12 +154,16 @@ func (r *Records) Poll(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			site, seq, err := r.read(ctx, w)
-			results[i] = result{site, seq, err}
+			site, seq, bucket, err := r.read(ctx, w)
+			results[i] = result{site, seq, bucket, err}
 		}()
 	}
 	wg.Wait()
 	for i, w := range r.watched {
+		if results[i].bucket != "" {
+			w.bucket = results[i].bucket
+		}
+		r.askFor(ctx, w)
 		site, seq, err := results[i].site, results[i].seq, results[i].err
 		state := "served"
 		switch {
@@ -183,34 +234,38 @@ func (r *Records) publish() {
 }
 
 // read asks the engine for a site's latest token and reads its settings.
-// No token is (nil, 0, nil).
-func (r *Records) read(ctx context.Context, w *watched) (*Site, uint64, error) {
+// No token is (nil, 0, "", nil). bucket is the record's bucket as
+// "<name>:<owner>:<id>".
+func (r *Records) read(ctx context.Context, w *watched) (site *Site, seq uint64, bucket string, err error) {
 	outs, err := r.ask(ctx, w.hex)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	var best *siterec.Site
 	for _, o := range outs {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
 		if err != nil {
-			return nil, 0, fmt.Errorf("the engine's answer is not a BEEF: %w", err)
+			return nil, 0, "", fmt.Errorf("the engine's answer is not a BEEF: %w", err)
 		}
 		rec, vout, err := siterec.ReadSite(tx)
 		if err != nil {
-			return nil, 0, fmt.Errorf("the engine's answer is not a site token: %w", err)
+			return nil, 0, "", fmt.Errorf("the engine's answer is not a site token: %w", err)
 		}
 		if uint32(vout) != o.OutputIndex || rec.Site != w.id { //nolint:gosec // an output index
-			return nil, 0, errors.New("the engine answered another site's token")
+			return nil, 0, "", errors.New("the engine answered another site's token")
 		}
 		if best == nil || rec.Seq > best.Seq {
 			best = rec
 		}
 	}
 	if best == nil {
-		return nil, 0, nil
+		return nil, 0, "", nil
 	}
-	site, err := fromRecord(w.hex, best)
-	return site, best.Seq, err
+	site, err = fromRecord(w.hex, best)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	return site, best.Seq, best.Bucket + ":" + hex.EncodeToString(best.Owner) + ":" + hex.EncodeToString(best.BucketID[:]), nil
 }
 
 // fromRecord is the settings a site record carries. The bucket is read
