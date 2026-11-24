@@ -190,8 +190,8 @@ an ordinary payment, and never leaves the node.
 
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `host.data` | yes | | the directory that holds the wallet and the host's state. Mode `0700`: it holds a private key. Back it up; one node uses it at a time |
-| `host.network` | yes | | `main`, `test` or `regtest` |
+| `host.data` | with any `host` key | | the directory that holds the wallet and the host's state. Mode `0700`: it holds a private key. Back it up. One process holds it at a time: a command run while a node that uses the wallet is serving is refused, so stop the node to fund it |
+| `host.network` | with `host.data` | | `main`, `test` or `regtest` |
 | `host.chain` | on regtest | `woc:<network>` | the chain view: `woc:main`, `woc:test` or `asset:URL` (a node's asset API) |
 | `host.settle` | on regtest | the network's public arcade | where transactions are broadcast: `arcade:URL`, `arc:URL` or `rpc:URL` |
 | `host.headers` | on regtest | `woc:<network>` | the header source every proof is checked against |
@@ -207,6 +207,7 @@ bweb init -data /var/lib/bweb                       # once; prints the identity 
 bweb address -config /etc/bweb/bweb.json            # the identity key, the fund address, the balance
 bweb fund -config /etc/bweb/bweb.json -txid <txid>  # take a mined payment to the fund address
 bweb fund -config /etc/bweb/bweb.json -beef pay.beef  # or a payment a wallet handed over as BEEF
+bweb help | bweb version
 ```
 
 | Command | What it does |

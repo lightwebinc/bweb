@@ -77,8 +77,8 @@ func (h HostConfig) Spec() chaincfg.Spec {
 
 func (h *HostConfig) check() error {
 	if h.Data == "" {
-		if h.Network != "" || h.Chain != "" || h.Settle != "" || h.Headers != "" {
-			return errors.New("host: data is required with the chain settings")
+		if h.Network != "" || h.Chain != "" || h.Settle != "" || h.Headers != "" || h.ArcadeKey != "" || h.RPCUser != "" || h.RPCPassFile != "" || h.Fee != nil {
+			return errors.New("host: data is required with any other host setting")
 		}
 		return nil
 	}

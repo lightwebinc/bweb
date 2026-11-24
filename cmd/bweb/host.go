@@ -22,10 +22,18 @@ bweb fund -config FILE -beef FILE take a payment handed over as BEEF ("-" reads 
 bweb fund -config FILE -blocks N  mine N blocks to the fund address (a regtest chain you run)`
 
 // hostCommands are the commands about the host's wallet.
-var hostCommands = map[string]bool{"init": true, "address": true, "fund": true}
+var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "help": true, "version": true}
 
 // hostCmd runs one of hostCommands.
 func hostCmd(ctx context.Context, args []string, out io.Writer) error {
+	switch args[0] {
+	case "help":
+		fmt.Fprintln(out, hostUsage)
+		return nil
+	case "version":
+		fmt.Fprintln(out, "bweb "+version)
+		return nil
+	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	data := fs.String("data", "", "the host's data directory (init)")
@@ -59,6 +67,7 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer h.Close()
 	balance := func() {
 		n, sats := h.Balance()
 		fmt.Fprintf(out, "wallet %d output(s), %d satoshis\n", n, sats)
@@ -78,6 +87,9 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		if on {
 			set++
 		}
+	}
+	if *blocks < 0 {
+		return errors.New("fund: -blocks is a count of blocks, at least 1")
 	}
 	if set != 1 {
 		return errors.New("fund needs one of -txid, -beef and -blocks\n" + hostUsage)

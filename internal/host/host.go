@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bstore/chaincfg"
@@ -48,6 +49,15 @@ func Init(data string) (string, error) {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return "", err
 	}
+	// A directory that was there keeps its mode through MkdirAll.
+	if err := os.Chmod(data, 0o700); err != nil {
+		return "", err
+	}
+	unlock, err := lock(data)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	w, err := bwallet.Create(WalletDir(data), Profile)
 	if err != nil {
 		return "", err
@@ -55,12 +65,38 @@ func Init(data string) (string, error) {
 	return w.Signer().IdentityHex(), nil
 }
 
-// Host is an opened host: its wallet and its view of the chain.
+// ErrInUse is a data directory another bweb process holds open.
+var ErrInUse = errors.New("the host's data directory is in use by another bweb process (a serving node, or another command); stop it first")
+
+// lock takes the data directory for this process. The wallet's coin is one
+// file written whole, so two processes that each hold it in memory would
+// overwrite each other's coins: one process at a time opens it.
+func lock(data string) (unlock func(), err error) {
+	f, err := os.OpenFile(filepath.Join(data, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a file descriptor
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrInUse
+		}
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+// Host is an opened host: its wallet and its view of the chain. It holds
+// the data directory until Close.
 type Host struct {
 	Wallet  *bwallet.Embedded
 	View    *chaincfg.View
 	Mainnet bool
+	unlock  func()
 }
+
+// Close releases the data directory.
+func (h *Host) Close() { h.unlock() }
 
 // Open opens the wallet a configuration names and builds its chain view.
 // It reaches nothing.
@@ -68,8 +104,16 @@ func Open(c web.HostConfig) (*Host, error) {
 	if c.Data == "" {
 		return nil, ErrNoHost
 	}
+	if _, err := os.Stat(WalletDir(c.Data)); err != nil {
+		return nil, fmt.Errorf("wallet (run bweb init first): %w", err)
+	}
+	unlock, err := lock(c.Data)
+	if err != nil {
+		return nil, err
+	}
 	w, err := bwallet.Open(WalletDir(c.Data), Profile)
 	if err != nil {
+		unlock()
 		return nil, fmt.Errorf("wallet (run bweb init first): %w", err)
 	}
 	mainnet := c.Network == "main"
@@ -77,9 +121,10 @@ func Open(c web.HostConfig) (*Host, error) {
 	w.Originator = Originator
 	v, err := chaincfg.Open(c.Spec())
 	if err != nil {
+		unlock()
 		return nil, err
 	}
-	return &Host{Wallet: w, View: v, Mainnet: mainnet}, nil
+	return &Host{Wallet: w, View: v, Mainnet: mainnet, unlock: unlock}, nil
 }
 
 // Identity is the host's identity key, hex: what its advertisements name.

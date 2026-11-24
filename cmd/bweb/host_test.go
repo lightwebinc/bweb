@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/lightwebinc/bweb/internal/host"
+	"github.com/lightwebinc/bweb/internal/web"
 )
 
 func run(t *testing.T, args ...string) (string, error) {
@@ -55,17 +59,40 @@ func TestHostCommands(t *testing.T) {
 	}
 
 	for name, args := range map[string][]string{
-		"fund with nothing":  {"fund", "-config", cfg},
-		"fund with two":      {"fund", "-config", cfg, "-txid", strings.Repeat("ab", 32), "-blocks", "1"},
-		"fund a bad txid":    {"fund", "-config", cfg, "-txid", "nope"},
-		"address, no config": {"address"},
-		"init, no data":      {"init"},
-		"a stray argument":   {"address", "-config", cfg, "extra"},
-		"an unknown flag":    {"address", "-nope"},
+		"fund with nothing":    {"fund", "-config", cfg},
+		"fund with two":        {"fund", "-config", cfg, "-txid", strings.Repeat("ab", 32), "-blocks", "1"},
+		"fund negative blocks": {"fund", "-config", cfg, "-blocks", "-1"},
+		"fund a bad txid":      {"fund", "-config", cfg, "-txid", "nope"},
+		"address, no config":   {"address"},
+		"init, no data":        {"init"},
+		"a stray argument":     {"address", "-config", cfg, "extra"},
+		"an unknown flag":      {"address", "-nope"},
 	} {
 		if _, err := run(t, args...); err == nil {
 			t.Fatalf("%s: not refused", name)
 		}
+	}
+
+	// One process at a time holds the data directory.
+	held, err := host.Open(web.HostConfig{Data: data, Network: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "address", "-config", cfg); !errors.Is(err, host.ErrInUse) {
+		t.Fatalf("a second opener: %v", err)
+	}
+	held.Close()
+	if _, err := run(t, "address", "-config", cfg); err != nil {
+		t.Fatalf("after the holder closed: %v", err)
+	}
+	if st, err := os.Stat(filepath.Join(data, "wallet", "identity.json")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("identity file: %v %v", st, err)
+	}
+	if out, err := run(t, "help"); err != nil || !strings.Contains(out, "bweb init") {
+		t.Fatalf("help: %q %v", out, err)
+	}
+	if out, err := run(t, "version"); err != nil || !strings.HasPrefix(out, "bweb ") {
+		t.Fatalf("version: %q %v", out, err)
 	}
 
 	// A configuration with no host block has no wallet to open.
@@ -73,10 +100,12 @@ func TestHostCommands(t *testing.T) {
 	if _, err := run(t, "address", "-config", cfg); err == nil || !strings.Contains(err.Error(), "host") {
 		t.Fatalf("no host block: %v", err)
 	}
-	// Chain settings without a data directory are refused at load.
-	write(`,"host":{"network":"main"}`)
-	if _, err := run(t, "address", "-config", cfg); err == nil {
-		t.Fatal("host settings without data were not refused")
+	// Host settings without a data directory are refused at load.
+	for _, h := range []string{`"network":"main"`, `"arcade_key":"k"`, `"fee":{}`, `"rpc_user":"u"`} {
+		write(`,"host":{` + h + `}`)
+		if _, err := run(t, "address", "-config", cfg); err == nil {
+			t.Fatalf("host {%s} without data was not refused", h)
+		}
 	}
 	// A regtest chain that names no backends is refused at load.
 	write(`,"host":{"data":"` + data + `","network":"regtest"}`)
