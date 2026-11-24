@@ -1,0 +1,149 @@
+# bweb records: specification
+
+**Draft.** Not frozen: the formats may change until bweb's first release
+that carries them. The codec is [`siterec`](../siterec).
+
+bweb keeps a site's settings, its hosting offers, the servers that serve it
+and the results of auditing them as records on the site's own overlay topic,
+`tm_bweb_<site>`, beside the bstore bucket the site serves. The hosting race
+these records run is bstore's race (bstore specification sections 4.3 and 9)
+applied to serving instead of holding.
+
+## 1. Common rules
+
+Every record is a canonical CBOR map with unsigned-integer keys, read with
+bcommon's record rules:
+
+1. At most 16 KiB.
+2. Valid CBOR, a definite-length map, unsigned-integer keys.
+3. Key 0 is the record's four-byte magic; the last byte is its version.
+4. Then each defined key in key order: present, of its type, within its own
+   rule. A record is refused for the first rule it breaks, with a fixed label
+   (`siterec.Reason`).
+5. Keys above the last a version defines are preserved verbatim and ignored.
+
+One record has one encoding: an encoder refuses what the decoder refuses, and
+whatever the decoder accepts re-encodes to the same bytes.
+
+| Record | Magic | Carried as | Signed by |
+| --- | --- | --- | --- |
+| Site | `bws` 0x01 | a mined chain token | the bucket's owner |
+| Hosting terms | `bwt` 0x01 | a mined record beside its hosting output | the publisher (the bucket's owner) |
+| Serving advertisement | `bwa` 0x01 | a mined PushDrop | the host |
+| Outcome | `bwo` 0x01 | an unmined carrier | whoever ran the challenge |
+
+## 2. Site
+
+A site's settings: the S3 website configuration of one bucket, with the
+names it answers to. A site's key is its bucket owner's key: a site record is
+admitted only when its owner equals the owner at the tip of the bucket's
+token chain.
+
+| Key | Name | Type | Rule |
+| --- | --- | --- | --- |
+| 0 | magic | bytes | `bws` 0x01 |
+| 1 | site | 32 bytes | the site's identifier, fixed by its first token |
+| 2 | bucket | text | a bstore bucket name: `[a-z0-9][a-z0-9_]{2,62}` |
+| 3 | owner | 33 bytes | a compressed public key |
+| 4 | bucket id | 32 bytes | the bucket's identifier |
+| 5 | seq | uint | 0 for the first token, one more for each next |
+| 6 | prev | 32 bytes | the previous token's txid; all zero exactly at seq 0 |
+| 7 | hosts | array of text | 1 to 16 lower-case DNS names of two labels or more, distinct, ascending |
+| 8 | index | text | the index document: an object key with no `/` |
+| 9 | error | text | the error document's key, or empty for none |
+| 10 | public | bool | whether the site is served |
+| 11 | headers | array | up to 32 rules, each `[prefix, suffix, [[name, value], ...]]` |
+| 12 | created | uint | Unix seconds, the owner's claim |
+
+An object key: 1 to 1,024 bytes, no leading `/`, no empty, `.` or `..`
+segment, no control character.
+
+A header rule: `prefix` empty or starting with `/`; 1 to 8 headers, names
+distinct and ascending without case; a value up to 1,024 bytes with no CR, LF
+or NUL. A rule may not set a header that describes the bytes:
+`Content-Length`, `Content-Range`, `Content-Type`, `ETag`, `Accept-Ranges`,
+`Last-Modified`, `Transfer-Encoding`, `Connection` or `Date`. A rule matches
+the key served with a leading `/`; for each header name the first matching
+rule that sets it wins.
+
+The next token of a site keeps keys 1 to 4 and has `seq` one more. The token
+transaction spends the previous one, as a bstore bucket token does.
+
+## 3. Hosting terms
+
+A publisher's offer for one term of a site: "answer reads for this site, at
+your advertised address, through this term". It names a hosting output, the
+web counterpart of bstore's hold output: a PushDrop under the publisher's
+key, with bweb's tag, spendable by that key alone, an honor escrow.
+
+| Key | Name | Type | Rule |
+| --- | --- | --- | --- |
+| 0 | magic | bytes | `bwt` 0x01 |
+| 1 | site | 32 bytes | |
+| 2 | txid | 32 bytes | the hosting output's transaction, hash byte order |
+| 3 | vout | uint | its output index |
+| 4 | satoshis | uint | 1 to 21 x 10^14: its value, paid out whole |
+| 5 | t | uint | 1 to 64: servers that must pass before any is paid |
+| 6 | K | uint | 1 to 64, at least `t`: servers paid, by rank |
+| 7 | term | uint | 60 s to 366 days: how long a paid server stays advertised and serving |
+| 8 | deadline | uint | 1 to 52,560 blocks after the output mines: then its owner may reclaim it unpaid |
+| 9 | checkC | uint | 1 to 1,024: samples in a serving challenge |
+| 10 | first byte | uint | 1 to 60,000 ms: the most a sample's first byte may take |
+| 11 | created | uint | Unix seconds |
+
+## 4. Serving advertisement
+
+A host's claim that it serves a site at an address. One per host and site;
+canceled by spending it, renewed by a successor that spends it and keeps the
+first's sight.
+
+| Key | Name | Type | Rule |
+| --- | --- | --- | --- |
+| 0 | magic | bytes | `bwa` 0x01 |
+| 1 | host | 33 bytes | the host's identity key |
+| 2 | site | 32 bytes | |
+| 3 | URL | text | `http` or `https`, a host and an optional port; no user information, path, query or fragment; at most 512 bytes |
+| 4 | Location | text | an IATA metro code: three upper-case letters |
+| 5 | country | text | ISO 3166-1 alpha-2 |
+| 6 | subdivision | text | ISO 3166-2 within that country (`US-CA`), or empty |
+| 7 | expiry | uint | Unix seconds; after it the advertisement is no candidate |
+| 8 | certificate | bytes | reserved for an address certificate: empty |
+
+IATA codes are a CDN convention, not a standard; the ISO codes are the
+standard way to describe a footprint, so both are carried.
+
+## 5. Outcome
+
+What one serving challenge found.
+
+| Key | Name | Type | Rule |
+| --- | --- | --- | --- |
+| 0 | magic | bytes | `bwo` 0x01 |
+| 1 | site | 32 bytes | |
+| 2 | advertisement txid | 32 bytes | the advertisement challenged |
+| 3 | advertisement vout | uint | |
+| 4 | token | 32 bytes | the bucket token the samples were proven against |
+| 5 | samples | uint | 1 to 1,024 |
+| 6 | passed | uint | at most `samples` |
+| 7 | pass | bool | true exactly when every sample passed |
+| 8 | at | uint | Unix seconds, when the challenge ended |
+| 9 | auditor | 33 bytes | the key of whoever ran it |
+
+## 6. The race
+
+As bstore's race, unchanged: an advertisement is a candidate from its first
+sight until its expiry; candidates are ranked by first sight, ties broken by
+the tie key over the advertisement's outpoint and the terms record's
+commitment; a serving challenge of `checkC` samples is run against each in
+rank order; once `K` have passed, or the challengers stop with at least `t`,
+one transaction spends the hosting output and pays each rank by the square-root
+weights, with the remainder to rank 1, and a BRC-29 remittance to each payee.
+The arithmetic is bstore's `storerec.Payouts`, `TieKey`, `Rank` and `Settle`.
+
+A sample passes when, read over HTTP at the advertised URL with one of the
+site's host names: the status is `200`; the `ETag` is the entry's content
+hash; the bytes hash to what the entry names; and the first byte arrived
+within the terms' bound. A challenge also reads one directory path (the index
+document) and one absent key (the error document). A challenge is an ordinary
+read: a server cannot serve challengers well and readers badly without
+knowing which is which.
