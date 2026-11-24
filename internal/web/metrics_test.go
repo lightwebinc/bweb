@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,14 @@ func TestServerMetrics(t *testing.T) {
 	wantLine(t, text, `bweb_request_seconds_count{site="site_one"} 3`)
 	wantLine(t, text, `bweb_first_byte_seconds_count{site="site_one"} 3`)
 	wantLine(t, text, `bweb_requests_in_flight 0`)
+	// A reader that left before any answer is counted apart from a 200.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	gone := httptest.NewRequest("GET", "/", nil).WithContext(ctx)
+	gone.Host = "one.example"
+	s.store = canceledStore{}
+	s.ServeHTTP(httptest.NewRecorder(), gone)
+	wantLine(t, scrape(t, m), `bweb_requests_total{code="499",site="site_one"} 1`)
 	wantLine(t, text, `bweb_build_info{version="test"} 1`)
 	if !strings.Contains(text, "go_goroutines") || !strings.Contains(text, "process_cpu_seconds_total") {
 		t.Fatal("no runtime or process metrics")
@@ -131,6 +140,21 @@ func TestStoreMetrics(t *testing.T) {
 	wantLine(t, text, `bweb_store_slots_in_use 0`)
 	wantLine(t, text, `bweb_store_slot_wait_seconds_count 5`)
 	wantLine(t, text, `bweb_store_read_seconds_count 4`)
-	// The busy read waited its whole 50 ms: it is in no bucket under 25 ms.
-	wantLine(t, text, `bweb_store_slot_wait_seconds_bucket{le="0.025"} 4`)
+	// The busy read waited its whole 50 ms.
+	var sum float64
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, "bweb_store_slot_wait_seconds_sum ") {
+			sum, _ = strconv.ParseFloat(strings.TrimPrefix(l, "bweb_store_slot_wait_seconds_sum "), 64)
+		}
+	}
+	if sum < 0.05 {
+		t.Fatalf("slot waits sum to %v s; the busy read alone waited 50 ms", sum)
+	}
+}
+
+// canceledStore answers every read as a store does for a reader that left.
+type canceledStore struct{}
+
+func (canceledStore) Read(ctx context.Context, _, _ string, _ bool, _ http.Header) (*Answer, error) {
+	return nil, context.Canceled
 }

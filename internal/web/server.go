@@ -89,15 +89,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	c := &counted{ResponseWriter: w}
+	site := "none"
 	s.Metrics.flight(1)
-	site := s.serve(c, r)
-	s.Metrics.flight(-1)
-	end := time.Now()
-	if c.code == 0 {
-		c.code, c.first = http.StatusOK, end
-	}
-	s.Metrics.request(site, c.code, c.bytes, c.first.Sub(start), end.Sub(start))
+	// Deferred: a handler that panics is recovered by net/http, and must
+	// not leave a request in flight for good.
+	defer func() {
+		s.Metrics.flight(-1)
+		end := time.Now()
+		if c.code == 0 {
+			// Nothing was written: the reader left before the answer
+			// (nginx's 499), or the handler wrote an empty 200.
+			c.code, c.first = http.StatusOK, end
+			if r.Context().Err() != nil {
+				c.code = StatusClientClosed
+			}
+		}
+		s.Metrics.request(site, c.code, c.bytes, c.first.Sub(start), end.Sub(start))
+	}()
+	site = s.serve(c, r)
 }
+
+// StatusClientClosed is the status a request is counted under when its
+// reader left before any answer was written. It is never sent.
+const StatusClientClosed = 499
 
 // serve answers a request and returns the id of the site it was for, or
 // "none".

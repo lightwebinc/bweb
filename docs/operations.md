@@ -138,18 +138,21 @@ with the Go runtime's and the process's own (`go_*`, `process_*`).
 
 | Metric | What it tells you |
 | --- | --- |
-| `bweb_requests_total{site,code}` | answers by site and status. `503` rising is the store refusing or timing out; `451` is the deny list |
+| `bweb_requests_total{site,code}` | answers by site and status. `503` rising is the store refusing or timing out; `451` is the deny list; `499` is a reader that left before any answer (never sent) |
 | `bweb_request_seconds{site}` | a request from arrival to the last byte written |
 | `bweb_first_byte_seconds{site}` | a request from arrival to its status line: the store's share of the latency |
 | `bweb_response_bytes_total{site}` | body bytes written |
 | `bweb_requests_in_flight` | requests being answered now |
 | `bweb_store_slots`, `bweb_store_slots_in_use` | the bound on reads in flight to the gateway (`store.max_reads`) and how many are in flight. In use at the bound is saturation |
 | `bweb_store_slot_wait_seconds` | the wait for a read slot. Anything above the first bucket means readers queue behind `store.max_reads` |
-| `bweb_store_reads_total{result}` | reads of the gateway: `ok`, `not_found`, `busy` (no slot within `store.read_wait_ms`), `slow_down` (the gateway shed it), `canceled`, `error` |
+| `bweb_store_reads_total{result}` | reads of the gateway: `ok`, `not_found`, `busy` (no slot within `store.read_wait_ms`), `slow_down` (the gateway shed it), `canceled`, `error`. More than the requests: a missing path costs a read for its directory and one for the error document |
 | `bweb_store_read_seconds` | a read from its slot to the gateway's answer headers |
 | `bweb_record_polls_total{result}`, `bweb_record_sites_served` | reads of site records from the engine, and how many record sites are served |
 | `bweb_advertisements_total{event}` | advertisements `minted`, `mined`, `published`, `dropped` |
 | `bweb_wallet_satoshis`, `bweb_wallet_outputs` | the host wallet's coin |
+
+`pprof_listen` serves CPU profiles and traces to anyone who can reach it:
+keep it on loopback or a private address.
 
 Where to look first when reads slow down: `bweb_store_slots_in_use` against
 `bweb_store_slots`, then `bweb_store_reads_total{result="busy"}` and
