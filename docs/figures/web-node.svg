@@ -3,24 +3,24 @@
   <desc id="d">A publisher writes a site once. The multicast plane carries it to every web node that asked for it. Inside each node a bstore gateway verifies and keeps the bytes and the bweb server answers readers through the operator's own front server.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0 0L10 5L0 10z" fill="#5b6478"/>
+      <path d="M0 0L10 5L0 10z" fill="#9aa3b5"/>
     </marker>
     <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0 0L10 5L0 10z" fill="#2f6fde"/>
+      <path d="M0 0L10 5L0 10z" fill="#5b93f5"/>
     </marker>
     <style>
-      .box { fill: #ffffff; stroke: #c9cfdc; stroke-width: 1.5; }
-      .node { fill: #f3f6fc; stroke: #2f6fde; stroke-width: 1.5; }
+      .box { fill: #14171e; stroke: #4a5366; stroke-width: 1.5; }
+      .node { fill: #0b1426; stroke: #5b93f5; stroke-width: 1.5; }
       .key { fill: #2f6fde; }
-      .h { font-size: 15px; font-weight: 650; fill: #1d2433; }
-      .s { font-size: 12.5px; fill: #5b6478; }
+      .h { font-size: 15px; font-weight: 650; fill: #eef1f7; }
+      .s { font-size: 12.5px; fill: #b4bccb; }
       .w { font-size: 13px; font-weight: 650; fill: #ffffff; }
-      .lab { font-size: 12px; fill: #5b6478; }
-      .line { stroke: #5b6478; stroke-width: 1.6; fill: none; }
-      .plane { stroke: #2f6fde; stroke-width: 2.4; fill: none; }
+      .lab { font-size: 12px; fill: #b4bccb; }
+      .line { stroke: #9aa3b5; stroke-width: 1.6; fill: none; }
+      .plane { stroke: #5b93f5; stroke-width: 2.4; fill: none; }
     </style>
   </defs>
-  <rect width="960" height="400" fill="#fbfbfd"/>
+  <rect width="960" height="400" fill="#000000"/>
 
   <!-- publisher -->
   <rect class="box" x="24" y="150" width="150" height="86" rx="12"/>
