@@ -122,8 +122,10 @@ names and checked against the same requests sent straight to `bweb`: the
 certificate, TLS 1.3 and 1.2, HTTP/1.1 and HTTP/2, a site chosen by name,
 the `404` page, `ETag` and `304`, ranges, `HEAD`, a 16 MiB object whole,
 compression, the site's header rules, a refused `POST`, the NGINX cache
-and the redirect to `https`. HTTP/3 was not tested. Through Caddy a node
-serves 10 to 20% less than plain, the cost of TLS on the same CPU.
+and the redirect to `https`. HTTP/3 was not tested. A front on the node's
+own host shares its CPU: through Caddy the node above served 17,200 small
+answers a second against 29,300 plain, and 990 MB/s against 1,230 for
+1 MiB objects.
 
 Health: `GET /.well-known/bweb/health` answers `200` on any host name. It says
 `bweb` answers, not that its gateway or a site is whole; to check a site, read a
