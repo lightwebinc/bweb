@@ -46,6 +46,10 @@ type Records struct {
 	// returns when it has stopped itself.
 	askTTL time.Duration
 	keep   func(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{}
+
+	// served is the sites served now, for Served; publish replaces it.
+	servedMu sync.Mutex
+	served   []string
 }
 
 // askSettle is how long after a replacing ask the ask is sent once more:
@@ -262,6 +266,23 @@ func (r *Records) publish() {
 		sites = append(sites, &s)
 	}
 	r.srv.SetSites(sites)
+	var served []string
+	for _, w := range r.watched {
+		if w.site != nil && w.site.Public {
+			served = append(served, w.hex)
+		}
+	}
+	r.servedMu.Lock()
+	r.served = served
+	r.servedMu.Unlock()
+}
+
+// Served are the record sites served now: those with a token that says
+// public. A site's id is in hex.
+func (r *Records) Served() []string {
+	r.servedMu.Lock()
+	defer r.servedMu.Unlock()
+	return append([]string(nil), r.served...)
 }
 
 // read asks the engine for a site's latest token and reads its settings.

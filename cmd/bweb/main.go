@@ -12,12 +12,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lightwebinc/bweb/internal/host"
 	"github.com/lightwebinc/bweb/internal/web"
 )
 
 var version = "dev"
 
-func main() {
+func main() { os.Exit(serve()) }
+
+// serve runs the command and returns its exit status, after everything it
+// deferred.
+func serve() int {
 	if len(os.Args) > 1 && hostCommands[os.Args[1]] {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -25,7 +30,7 @@ func main() {
 			stop()
 			log.Fatalf("bweb: %v", err)
 		}
-		return
+		return 0
 	}
 	flag.Usage = func() { println(hostUsage) }
 	cfgPath := flag.String("config", "bweb.json", "the configuration file")
@@ -33,7 +38,7 @@ func main() {
 	flag.Parse()
 	if *showVersion {
 		println("bweb " + version)
-		return
+		return 0
 	}
 	cfg, err := web.LoadConfig(*cfgPath)
 	if err != nil {
@@ -52,9 +57,46 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if rec := web.NewRecords(cfg, handler); rec != nil {
+	rec := web.NewRecords(cfg, handler)
+	if rec != nil {
 		log.Printf("bweb: %d site(s) read from their records at %s", len(rec.Sites()), cfg.Engine.URL)
 		go rec.Run(ctx)
+	}
+	if cfg.Host.URL != "" {
+		// The wallet is held for the life of the process: a command that
+		// would open it beside the server is refused.
+		h, err := host.Open(cfg.Host)
+		if err != nil {
+			log.Fatalf("bweb: host: %v", err)
+		}
+		// Released once the advertiser has stopped, so no command opens
+		// the wallet under a pass that is still writing.
+		advDone := make(chan struct{})
+		defer func() {
+			stop()
+			select {
+			case <-advDone:
+			case <-time.After(20 * time.Second):
+			}
+			h.Close()
+		}()
+		served := func() []string { return nil }
+		if rec != nil {
+			served = rec.Served
+		}
+		adv, err := host.NewAdvertiser(ctx, h, cfg.Host, cfg.Engine.URL, served)
+		if err != nil {
+			close(advDone)
+			h.Close()
+			log.Fatalf("bweb: host: %v", err)
+		}
+		adv.Logf = log.Printf
+		n, sats := h.Balance()
+		log.Printf("bweb: host %s advertises at %s (%s), wallet %d output(s), %d satoshis", h.Identity(), cfg.Host.URL, cfg.Host.Advertise, n, sats)
+		go func() {
+			defer close(advDone)
+			adv.Run(ctx)
+		}()
 	}
 	go func() {
 		<-ctx.Done()
@@ -64,6 +106,8 @@ func main() {
 	}()
 	log.Printf("bweb %s: %d site(s) on %s, store %s", version, len(cfg.Sites), cfg.Listen, cfg.Store.Endpoint)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("bweb: %v", err)
+		log.Printf("bweb: %v", err)
+		return 1
 	}
+	return 0
 }

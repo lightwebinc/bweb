@@ -12,8 +12,12 @@ import (
 	"os"
 	"strings"
 
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+
 	"github.com/lightwebinc/bcommon/feepolicy"
 	"github.com/lightwebinc/bstore/chaincfg"
+
+	"github.com/lightwebinc/bweb/siterec"
 )
 
 // Config is the server's configuration file.
@@ -66,6 +70,25 @@ type HostConfig struct {
 	// satoshis per 1,000 bytes.
 	Fee *feepolicy.Config `json:"fee,omitempty"`
 
+	// URL is where this node serves, as readers and auditors reach it: a
+	// scheme, a host and optionally a port, nothing else. Set, the node
+	// advertises the record sites it serves (docs/spec.md section 4);
+	// empty, it advertises nothing.
+	URL string `json:"url,omitempty"`
+	// Location is the node's IATA metro code, Country its ISO 3166-1
+	// alpha-2 code and Subdivision its ISO 3166-2 code (optional).
+	Location    string `json:"location,omitempty"`
+	Country     string `json:"country,omitempty"`
+	Subdivision string `json:"subdivision,omitempty"`
+	// Advertise says which served sites are advertised: "terms" (the
+	// default), those with hosting terms open; "always", every one.
+	Advertise string `json:"advertise,omitempty"`
+	// TermSeconds is how long an advertisement lasts (default 86400, at
+	// least 600). RenewBeforeSeconds is how long before its expiry it is
+	// renewed (default a quarter of the term).
+	TermSeconds        int `json:"term_seconds,omitempty"`
+	RenewBeforeSeconds int `json:"renew_before_seconds,omitempty"`
+
 	rpcPass string
 }
 
@@ -91,6 +114,34 @@ func (h *HostConfig) check() error {
 	}
 	if err := h.Spec().Check(); err != nil {
 		return fmt.Errorf("host: %w", err)
+	}
+	if h.URL == "" {
+		if h.Location != "" || h.Country != "" || h.Subdivision != "" || h.Advertise != "" || h.TermSeconds != 0 || h.RenewBeforeSeconds != 0 {
+			return errors.New("host: url is required with the advertisement settings")
+		}
+		return nil
+	}
+	if h.Advertise == "" {
+		h.Advertise = "terms"
+	}
+	if h.Advertise != "terms" && h.Advertise != "always" {
+		return errors.New(`host: advertise is "terms" or "always"`)
+	}
+	if h.TermSeconds == 0 {
+		h.TermSeconds = 86400
+	}
+	if h.RenewBeforeSeconds == 0 {
+		h.RenewBeforeSeconds = h.TermSeconds / 4
+	}
+	if h.TermSeconds < 600 || h.TermSeconds > 366*86400 || h.RenewBeforeSeconds < 60 || h.RenewBeforeSeconds >= h.TermSeconds {
+		return errors.New("host: term_seconds is from 600 to a year, and renew_before_seconds from 60 to less than the term")
+	}
+	// The fields as an advertisement carries them: refused here, not at
+	// the first mint.
+	_, anyKey := ec.PrivateKeyFromBytes([]byte{2}) // any key but the anyone key
+	probe := siterec.Advertisement{Host: anyKey.Compressed(), URL: h.URL, Location: h.Location, Country: h.Country, Subdivision: h.Subdivision, Expiry: 1}
+	if _, err := probe.Encode(); err != nil {
+		return fmt.Errorf("host: url, location, country or subdivision: %w", err)
 	}
 	return nil
 }
@@ -196,6 +247,11 @@ func (c *Config) check() error {
 	}
 	if err := c.Host.check(); err != nil {
 		return err
+	}
+	if c.Host.URL != "" {
+		if u, err := url.Parse(c.Engine.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("host.url is set: engine.url must be the node's engine, where an advertisement is published")
+		}
 	}
 	seen := map[string]string{}
 	ids := map[string]bool{}
