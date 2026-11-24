@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.3.0 - 2026-11-24
+
 ### Added
 
 - A site read from its record: a `sites` entry with no `bucket` names a site
@@ -37,7 +39,7 @@ until 1.0, a minor release may change the configuration.
 
 ### Changed
 
-- bcommon v0.39.0.
+- bcommon v0.39.0, bstore v0.33.0.
 
 ## 0.2.0 - 2026-11-24
 
