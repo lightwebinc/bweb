@@ -25,6 +25,11 @@ until 1.0, a minor release may change the configuration.
   and publishes it to the site's topic at the engine. Every transaction is
   on disk before it is sent, so a stopped node finishes at its next start.
 
+- `bweb site mint`, `update`, `publish` and `show`: a site's owner mints the
+  site's record and its later tokens from a `publisher` block (a wallet of
+  its own, the bucket owner's identity file, the engines), and submits them
+  to the engines. `bweb address` and `bweb fund` take `-publisher`.
+
 ### Changed
 
 - bcommon v0.39.0.

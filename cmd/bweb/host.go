@@ -19,10 +19,12 @@ bweb init -data DIR               create the host's wallet; prints its identity 
 bweb address -config FILE         the identity key, the fund address and the balance
 bweb fund -config FILE -txid ID   take a mined payment to the fund address into the wallet
 bweb fund -config FILE -beef FILE take a payment handed over as BEEF ("-" reads standard input)
-bweb fund -config FILE -blocks N  mine N blocks to the fund address (a regtest chain you run)`
+bweb fund -config FILE -blocks N  mine N blocks to the fund address (a regtest chain you run)
+                                  address and fund take -publisher for the publisher's wallet
+bweb site ...                     mint and update a site's record (bweb site help)`
 
 // hostCommands are the commands about the host's wallet.
-var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "help": true, "version": true}
+var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "help": true, "version": true}
 
 // hostCmd runs one of hostCommands.
 func hostCmd(ctx context.Context, args []string, out io.Writer) error {
@@ -33,6 +35,8 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	case "version":
 		fmt.Fprintln(out, "bweb "+version)
 		return nil
+	case "site":
+		return siteCmd(ctx, args, out)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -42,6 +46,7 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	beef := fs.String("beef", "", `a payment as BEEF, a file or "-"`)
 	blocks := fs.Int("blocks", 0, "blocks to mine to the fund address (regtest)")
 	refuse := fs.Bool("refuse-unmined", false, "refuse a BEEF payment that has not mined")
+	publisher := fs.Bool("publisher", false, "the publisher's wallet (the publisher block), not the host's")
 	if err := fs.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, hostUsage)
 	}
@@ -63,7 +68,15 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	h, err := host.Open(cfg.Host)
+	var h *host.Host
+	if *publisher {
+		if cfg.Publisher.Data == "" {
+			return errors.New("the configuration has no publisher block (publisher.data)")
+		}
+		h, err = host.OpenPublisher(cfg.Publisher)
+	} else {
+		h, err = host.Open(cfg.Host)
+	}
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -37,6 +38,10 @@ type Config struct {
 	// host publishes itself: its serving advertisements. Optional; a node
 	// without it serves and advertises nothing.
 	Host HostConfig `json:"host,omitzero"`
+	// Publisher is a site owner's side: the wallet that pays for a site's
+	// tokens and the engines they are submitted to (bweb site). A node
+	// that only serves has none.
+	Publisher PublisherConfig `json:"publisher,omitzero"`
 	// Sites are the sites served. A site that names a bucket takes its
 	// settings from this file. A site that names none is read from its
 	// record (docs/spec.md section 2): its id is the site id, 64 lower-case
@@ -146,6 +151,44 @@ func (h *HostConfig) check() error {
 	return nil
 }
 
+// PublisherConfig is a site owner's wallet, chain settings and engines.
+// The wallet and chain keys are HostConfig's; the advertisement keys are
+// not a publisher's and are refused.
+type PublisherConfig struct {
+	HostConfig
+	// IdentityFile is the bucket owner's identity: a site's key is its
+	// bucket owner's key. Empty, the identity is the one bweb init made
+	// under data. The coin is kept under data either way, apart from the
+	// owner's bstore wallet.
+	IdentityFile string `json:"identity_file,omitempty"`
+	// Engines are the overlay engines a site's tokens are submitted to.
+	Engines []string `json:"engines,omitempty"`
+}
+
+func (p *PublisherConfig) check() error {
+	if p.Data == "" {
+		if p.IdentityFile != "" || len(p.Engines) != 0 {
+			return errors.New("publisher: data is required with any other publisher setting")
+		}
+		return p.HostConfig.check()
+	}
+	if p.URL != "" || p.Location != "" || p.Country != "" || p.Subdivision != "" || p.Advertise != "" || p.TermSeconds != 0 || p.RenewBeforeSeconds != 0 {
+		return errors.New("publisher: url, location, country, subdivision, advertise and the term settings are a host's")
+	}
+	if err := p.HostConfig.check(); err != nil {
+		return fmt.Errorf("publisher: %w", err)
+	}
+	if len(p.Engines) == 0 {
+		return errors.New("publisher: engines names at least one overlay engine")
+	}
+	for _, e := range p.Engines {
+		if u, err := url.Parse(e); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("publisher: engine %q is not an http or https URL", e)
+		}
+	}
+	return nil
+}
+
 // EngineConfig names the overlay engine on the same host.
 type EngineConfig struct {
 	// URL is the engine's base URL, such as http://127.0.0.1:8280.
@@ -247,6 +290,12 @@ func (c *Config) check() error {
 	}
 	if err := c.Host.check(); err != nil {
 		return err
+	}
+	if err := c.Publisher.check(); err != nil {
+		return err
+	}
+	if c.Publisher.Data != "" && c.Host.Data != "" && filepath.Clean(c.Publisher.Data) == filepath.Clean(c.Host.Data) {
+		return errors.New("publisher.data and host.data are the same directory: a publisher's coin and a host's are kept apart, each under its own key")
 	}
 	if c.Host.URL != "" {
 		if u, err := url.Parse(c.Engine.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

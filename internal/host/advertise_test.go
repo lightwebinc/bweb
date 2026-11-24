@@ -30,14 +30,16 @@ import (
 // site's topic with siterec's own rules against the test chain's headers,
 // and answers the terms question as set.
 type engine struct {
-	t     *testing.T
-	chain *testchain.Chain
-	mu    sync.Mutex
-	terms map[string]bool
-	took  []string // "<topic> <txid>" of each submission admitted
-	held  map[string]map[string]bool
-	beefs map[string][]string // by site: each advertisement held, base64
-	fail  bool
+	t      *testing.T
+	chain  *testchain.Chain
+	mu     sync.Mutex
+	terms  map[string]bool
+	took   []string // "<topic> <txid>" of each submission admitted
+	held   map[string]map[string]bool
+	beefs  map[string][]string // by site: each advertisement held, base64
+	tokens map[string]string   // by site: the latest token's BEEF, base64
+	kinds  []siterec.Kind      // of each submission admitted
+	fail   bool
 	// deaf answers a submission as an engine that admits nothing does.
 	deaf bool
 }
@@ -55,6 +57,9 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		outs := "[]"
 		if q.Query.Kind == "terms" && e.terms[q.Query.Site] {
 			outs = `[{"beef":"AA==","outputIndex":0}]`
+		}
+		if q.Query.Kind == "site" && e.tokens[q.Query.Site] != "" {
+			outs = `[{"beef":"` + e.tokens[q.Query.Site] + `","outputIndex":0}]`
 		}
 		if q.Query.Kind == "ads" {
 			var items []string
@@ -97,16 +102,21 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if adm.Kind != siterec.KindAds || len(adm.Outputs) != 1 {
+		if len(adm.Outputs) != 1 {
 			e.t.Errorf("admitted %s %v", adm.Kind, adm.Outputs)
 		}
+		e.kinds = append(e.kinds, adm.Kind)
 		if e.held[topic] == nil {
 			e.held[topic] = map[string]bool{}
 		}
 		e.held[topic][tx.TxID().String()] = true
 		e.took = append(e.took, topic+" "+tx.TxID().String())
 		sx := hex.EncodeToString(site[:])
-		e.beefs[sx] = append(e.beefs[sx], base64.StdEncoding.EncodeToString(body))
+		if adm.Kind == siterec.KindSite {
+			e.tokens[sx] = base64.StdEncoding.EncodeToString(body)
+		} else {
+			e.beefs[sx] = append(e.beefs[sx], base64.StdEncoding.EncodeToString(body))
+		}
 		_, _ = io.WriteString(w, `{"`+topic+`":{"outputsToAdmit":[0],"coinsToRetain":[]}}`)
 	default:
 		http.NotFound(w, r)
@@ -129,7 +139,7 @@ func newRig(t *testing.T) *rig {
 	chain := testchain.New(700)
 	srv := httptest.NewServer(chain)
 	t.Cleanup(srv.Close)
-	eng := &engine{t: t, chain: chain, terms: map[string]bool{}, held: map[string]map[string]bool{}, beefs: map[string][]string{}}
+	eng := &engine{t: t, chain: chain, terms: map[string]bool{}, held: map[string]map[string]bool{}, beefs: map[string][]string{}, tokens: map[string]string{}}
 	esrv := httptest.NewServer(eng)
 	t.Cleanup(esrv.Close)
 	data := filepath.Join(t.TempDir(), "data")
