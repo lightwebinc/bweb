@@ -56,20 +56,37 @@ var (
 	ErrCount    = errors.New("siterec: more samples passed than were taken")
 )
 
+// reasons labels this package's refusals, in the order Reason tries them.
+var reasons = []struct {
+	err error
+	s   string
+}{
+	{ErrHost, "host"}, {ErrHosts, "hosts"}, {ErrIndex, "index"}, {ErrKey, "key"},
+	{ErrRule, "rule"}, {ErrBucket, "bucket"}, {ErrOwner, "owner"}, {ErrRace, "race"},
+	{ErrURL, "url"}, {ErrLocation, "location"}, {ErrCount, "count"},
+	{ErrShape, "shape"}, {ErrBEEF, "beef"}, {ErrMineable, "mineable"}, {ErrUnlock, "unlock"}, {ErrLock, "lock"},
+	{ErrFieldSig, "signature"}, {ErrFunding, "funding"}, {ErrUnmined, "unmined"}, {ErrTokenInput, "token-input"},
+	{ErrSiteID, "site-id"}, {ErrSite, "site"}, {ErrHosting, "hosting"}, {ErrTooMany, "too-many"},
+	{ErrNotBweb, "not-bweb"}, {ErrHostConfig, "host-config"},
+}
+
+// Reasons are every label Reason gives but "other": bcommon's record
+// labels, then this package's. A host presets a counter for each.
+func Reasons() []string {
+	out := []string{"too-large", "cbor", "key-type", "magic", "missing", "type", "range", "list"}
+	for _, r := range reasons {
+		out = append(out, r.s)
+	}
+	return out
+}
+
 // Reason is the fixed label of a refusal: bcommon's record labels, then
-// this package's.
+// this package's, else "other".
 func Reason(err error) string {
 	if s, ok := record.Reason(err); ok {
 		return s
 	}
-	for _, e := range []struct {
-		err error
-		s   string
-	}{
-		{ErrHost, "host"}, {ErrHosts, "hosts"}, {ErrIndex, "index"}, {ErrKey, "key"},
-		{ErrRule, "rule"}, {ErrBucket, "bucket"}, {ErrOwner, "owner"}, {ErrRace, "race"},
-		{ErrURL, "url"}, {ErrLocation, "location"}, {ErrCount, "count"},
-	} {
+	for _, e := range reasons {
 		if errors.Is(err, e.err) {
 			return e.s
 		}

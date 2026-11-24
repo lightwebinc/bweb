@@ -58,6 +58,11 @@ hosts to check it.
 | 10 | public | bool | whether the site is served |
 | 11 | headers | array | up to 32 rules, each `[prefix, suffix, [[name, value], ...]]` |
 | 12 | created | uint | Unix seconds, the owner's claim |
+| 13 | origin | 36 bytes | the outpoint the chain's seq 0 token spent: its txid, hash byte order, then the index as four big-endian bytes; every token of the chain carries it |
+
+`site` must be `SHA-256("bweb site id v1" || owner || origin)`. Because the
+owner's key is hashed in, any token, read alone at any seq, shows that its
+owner made the site: a chain under another key cannot carry the site's id.
 
 An object key: a bstore object key (1 to 1,024 bytes, one line: no control
 character U+0000 to U+001F or U+007F to U+009F, no U+2028 or U+2029), with
@@ -71,7 +76,7 @@ or NUL. A rule may not set a header that describes the bytes:
 the key served with a leading `/`; for each header name the first matching
 rule that sets it wins.
 
-The next token of a site keeps keys 1 to 4 and has `seq` one more. The token
+The next token of a site keeps keys 1 to 4 and 13 and has `seq` one more. The token
 transaction spends the previous one, as a bstore bucket token does.
 
 ## 3. Hosting terms
@@ -85,16 +90,19 @@ key, with bweb's tag, spendable by that key alone, an honor escrow.
 | --- | --- | --- | --- |
 | 0 | magic | bytes | `bwt` 0x01 |
 | 1 | site | 32 bytes | |
-| 2 | txid | 32 bytes | the hosting output's transaction, hash byte order |
-| 3 | vout | uint | its output index |
-| 4 | satoshis | uint | 1 to 21 x 10^14: its value, paid out whole |
-| 5 | t | uint | 1 to 64: servers that must pass before any is paid |
-| 6 | K | uint | 1 to 64, at least `t`: servers paid, by rank |
-| 7 | term | uint | 60 s to 366 days: how long a paid server stays advertised and serving |
-| 8 | deadline | uint | 1 to 52,560 blocks after the output mines: then its owner may reclaim it unpaid |
-| 9 | checkC | uint | 1 to 1,024: samples in a serving challenge |
-| 10 | first byte | uint | 1 to 60,000 ms: the most a sample's first byte may take |
-| 11 | created | uint | Unix seconds |
+| 2 | vout | uint | the hosting output's index in the terms' own transaction |
+| 3 | satoshis | uint | 1 to 21 x 10^14: its value, paid out whole |
+| 4 | t | uint | 1 to 64: servers that must pass before any is paid |
+| 5 | K | uint | 1 to 64, at least `t`: servers paid, by rank |
+| 6 | term | uint | 60 s to 366 days: how long a paid server stays advertised and serving |
+| 7 | deadline | uint | 1 to 52,560 blocks after the output mines: then its owner may reclaim it unpaid |
+| 8 | checkC | uint | 1 to 1,024: samples in a serving challenge |
+| 9 | first byte | uint | 1 to 60,000 ms: the most a sample's first byte may take |
+| 10 | created | uint | Unix seconds |
+| 11 | owner | 33 bytes | the publisher's key, as bstore's key rule: it signs the record and locks the hosting output |
+
+A host admits terms on their own bytes, signed by `owner`; a lookup
+service counts them for a site only while `owner` is the site's owner.
 
 ## 4. Serving advertisement
 
@@ -140,7 +148,7 @@ Everything here is bcommon's and bstore's machinery, with bweb's own values.
 
 | What | Value |
 | --- | --- |
-| BRC-43 protocol of every public derivation | `[1, "bweb"]` (security level 1) |
+| BRC-43 protocol of every public derivation | `[1, "bweb origin"]` (security level 1; BRC-43 protocol names are 5 characters or more) |
 | Site token lock and field signature | key id `site` |
 | The outputs of trees that pay for a site's first token | key id `site-chain` |
 | Hosting terms record output and field signature | key id `terms` |
@@ -168,8 +176,8 @@ satoshi:
 The signature is the owner's strict low-S DER signature over `SHA-256(field 1
 || field 2)` under the locking key. A token at `seq > 0` spends the token at
 `seq - 1`; a token at `seq` 0 spends exactly one output of the owner's site
-chain tree (key id `site-chain`), and `site` is
-`SHA-256("bweb site id v1" || txid || uint32be(vout))` of that outpoint. A
+chain tree (key id `site-chain`), and `origin` is that outpoint (so `site`
+is `SHA-256("bweb site id v1" || owner || txid || uint32be(vout))`). A
 token's output is spent only by its successor; a site whose latest token is
 spent otherwise is **closed**.
 
@@ -183,8 +191,9 @@ output. The hosting output is
 with the race's value, spendable by the owner alone until it is spent by the
 settlement (section 7) or reclaimed after the deadline. The terms output, 1
 satoshi, carries the terms record as a tagged PushDrop under key id `terms`
-(tag `62 77 05`), and the record's `txid` and `vout` name the hosting output
-in the same transaction.
+(tag `62 77 05`), and the record's `vout` names the hosting output in the
+same transaction. (A record cannot name its own transaction's id, so it
+names only the index.)
 
 **Serving advertisement.** A mined PushDrop of 1 satoshi under
 `derive(host, "serve")`, tag `62 77 04`, one field (the record) and the
@@ -214,3 +223,54 @@ within the terms' bound. A challenge also reads one directory path (the index
 document) and one absent key (the error document). A challenge is an ordinary
 read: a server cannot serve challengers well and readers badly without
 knowing which is which.
+
+## 8. Admission
+
+A host admits a site's records on the site's topic, `tm_bweb_<site>` (the
+site id in lower-case hex), by the submission's own bytes and its own block
+headers. No rule reads another record or anything the topic holds, so no
+verdict depends on what arrived first. Every refusal is raised, never
+returned as an empty admission, so a refused transaction can be submitted
+again. The code is `siterec.Admit`; each refusal has a fixed label
+(`siterec.Reason`).
+
+A transaction claims one kind, by its outputs' first push after
+`<key> OP_CHECKSIG`: the site token, terms or advertisement tag, or an
+outcome record's magic. Outputs of more than one kind are refused (`shape`).
+
+| Kind | BEEF | Rules, in order |
+| --- | --- | --- |
+| Site token | the token and its parent, each proven (bcommon `chaintoken` token shape), at most 192 KiB | one token output of 1 satoshi; the record; `site` is the topic's; locked to and signed by `derive(owner, "site")`; both proven; at seq 0 it spends exactly one output of the owner's site chain tree and `origin` is that outpoint, past it it spends the token at seq - 1 of the same chain, whose txid is `prev` |
+| Terms | the transaction alone with its own minimal proof, at most 64 KiB | one terms output: the record, `site` the topic's, locked to and signed by `derive(owner, "terms")`; output `vout` is another output, the hosting output under `derive(owner, "hosting")` holding `satoshis`; proven. Both outputs are admitted |
+| Advertisements | as terms | at most 64 advertisement outputs, each well formed and locked to and signed by `derive(host, "serve")`; those for the topic's site are admitted, at least one; proven |
+| Outcome | the carrier and its funding tree (bcommon carrier shape), at most 80 KiB | bstore's carrier rules: one input, one output; the record, `site` the topic's; not mineable; one canonical signature push; the one-field PushDrop under `derive(auditor, "outcome")` and its signature; funded by a funding output under the same key carrying the same value |
+
+Every input that spends an output the topic holds is retained, so no
+admitted output is deleted when something spends it.
+
+A host never synchronizes a bweb topic as unspent outputs: a site token is
+admitted only with its parent, which such a sync does not carry. A host
+takes a site's records as they are published, through interest.
+
+## 9. Lookup
+
+`ls_bweb` answers every site a host carries. A question is JSON:
+`{"kind": ..., "site": "<hex>", "host": "<name>", "ad": "<txid>.<vout>"}`.
+
+| Kind | Answer |
+| --- | --- |
+| `site` | the site's latest unspent token: its settings. None once its latest token is spent otherwise than by a successor (closed) |
+| `tokens` | every token the host holds of the site, by seq |
+| `host` | the latest token of each public site whose record names the host, by block. A name in a site record is a claim, not ownership: a server binds a name to a site by its own configuration |
+| `terms` | terms whose `owner` is the site's owner and whose hosting output is unspent: the open races |
+| `ads` | unspent advertisements for the site, not expired, by first sight |
+| `outcomes` | outcomes for the site, newest first; with `ad`, of that advertisement |
+| `ad-chain` | freeform: an advertisement's first in its renewals (`first`, `firstHeight`), its own block, whether it is spent and what renewed it |
+
+Every kind but `ad-chain` is answered as outputs the engine hydrates with
+their proofs, at most 1,000. A renewal is an advertisement of the same host
+and site with a later expiry in a transaction that spends the one it renews;
+it keeps that one's first sight, which is the block of the first
+advertisement of the chain. A host rebuilds the index from its unspent rows
+at startup and reads a spent advertisement a renewal names through its own
+storage.

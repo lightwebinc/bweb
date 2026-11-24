@@ -24,8 +24,8 @@ func h32(b byte) [32]byte {
 }
 
 func site() *Site {
-	return &Site{
-		Site: h32(1), Bucket: "docs_kqjfmxqhtp", Owner: key33(7), BucketID: h32(2),
+	s := &Site{
+		OriginTxid: h32(3), OriginVout: 1, Bucket: "docs_kqjfmxqhtp", Owner: key33(7), BucketID: h32(2),
 		Seq: 3, Prev: h32(4), Hosts: []string{"docs.example.com", "www.docs.example.com"},
 		Index: "index.html", Error: "404.html", Public: true, Created: 1795549580,
 		Headers: []Rule{
@@ -33,11 +33,13 @@ func site() *Site {
 			{Suffix: ".html", Set: []Header{{"Cache-Control", "no-cache"}, {"X-Content-Type-Options", "nosniff"}}},
 		},
 	}
+	s.Site = SiteID(s.Owner, s.OriginTxid, s.OriginVout)
+	return s
 }
 
 func terms() *Terms {
-	return &Terms{Site: h32(1), Txid: h32(9), Vout: 0, Satoshis: 30000, T: 2, K: 3,
-		Term: 7 * 24 * 3600, Deadline: 1008, CheckC: 16, FirstByte: 2000, Created: 1795549580}
+	return &Terms{Site: h32(1), Vout: 0, Satoshis: 30000, T: 2, K: 3,
+		Term: 7 * 24 * 3600, Deadline: 1008, CheckC: 16, FirstByte: 2000, Created: 1795549580, Owner: key33(7)}
 }
 
 func ad() *Advertisement {
@@ -245,5 +247,44 @@ func TestSameChain(t *testing.T) {
 	b.Owner = key33(8)
 	if SameChain(a, b) {
 		t.Fatal("another owner continued the chain")
+	}
+}
+
+// Every label Reasons lists is one Reason gives.
+func TestReasonsCoverRefusals(t *testing.T) {
+	have := map[string]bool{}
+	for _, s := range Reasons() {
+		if have[s] {
+			t.Fatalf("%s twice", s)
+		}
+		have[s] = true
+	}
+	for _, e := range reasons {
+		if !have[Reason(e.err)] {
+			t.Fatalf("%v", e.err)
+		}
+	}
+}
+
+// A chain under another key cannot carry a site's id: the id hashes the
+// owner, so a record naming the site with any other owner or origin is
+// refused on its own, at any seq.
+func TestSiteIDBindsOwner(t *testing.T) {
+	for name, edit := range map[string]func(*Site){
+		"another owner":  func(s *Site) { s.Owner = key33(8) },
+		"another origin": func(s *Site) { s.OriginVout++ },
+	} {
+		s := site()
+		edit(s)
+		raw, err := encode(s.fields(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeSite(raw); Reason(err) != "site-id" {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := s.Encode(); err == nil {
+			t.Fatalf("%s: encoded", name)
+		}
 	}
 }
