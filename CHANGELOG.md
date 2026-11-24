@@ -3,7 +3,7 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.1.0 - 2026-11-24
 
 ### Added
 
@@ -20,5 +20,7 @@ until 1.0, a minor release may change the configuration.
 - Examples: a quickstart that publishes a sample site to a local bstore sandbox
   and serves it, configurations (loaded by the tests), a systemd unit, Caddy and
   NGINX fronts, a deny list.
+- `siterec`, the record codec for the hosting race (site, terms,
+  advertisement, outcome; `docs/spec.md`, a draft, not frozen).
 - Release binaries for Linux and macOS (amd64, arm64) with `SHA256SUMS`, and a
   distroless image.
