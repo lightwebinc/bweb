@@ -47,12 +47,41 @@ func (a *ops) readTip(ctx context.Context) {
 	}
 }
 
-// feeRoom is what a wallet coin must hold beyond the outputs it pays for:
-// the fee of any transaction made here, several times over. The payer's
-// own choice is the oldest coin above the fee floor, which a coin of
-// change a little over the floor satisfies and cannot pay with: asked for
-// by size, such a coin is passed over and stays for a merge.
+// feeRoom is the least a wallet coin must hold beyond the outputs it pays
+// for. The payer's own choice is the smallest coin above the fee floor,
+// which a coin of change a little over the floor satisfies and cannot pay
+// with: asked for by size, such a coin is passed over. Nothing here merges
+// the small coins it passes over; they stay in the wallet.
 const feeRoom = 1000
+
+// room is what a coin must hold beyond the outputs it pays for, for a
+// transaction that carries a record of n bytes: twice its fee at the
+// policy in force, and at least feeRoom.
+func (a *ops) room(n int) uint64 {
+	rate := a.fees.Rate
+	if rate.Sats == 0 {
+		rate = mint.Rate{Sats: a.fees.SatPerByte, Bytes: 1}
+	}
+	fee := a.fees.Floor
+	if rate.Bytes > 0 {
+		// The record, and a transaction's own inputs, outputs and
+		// signatures around it.
+		if f := ((uint64(n)+1000)*rate.Sats + rate.Bytes - 1) / rate.Bytes; f > fee { //nolint:gosec // a record's length
+			fee = f
+		}
+	}
+	return max(2*fee, feeRoom)
+}
+
+// noCoin words a wallet that could not give a coin of need satoshis: one
+// whose coin is change not yet mined is told to wait, one with none to pay.
+func (a *ops) noCoin(none *producer.NoCoinError, need uint64, err error) error {
+	if none.Held > 0 {
+		return fmt.Errorf("the wallet's coin of %d satoshis or more is change of %d transaction(s) not yet mined; it is spendable after their block: %w", need, none.Held, err)
+	}
+	addr, _ := a.h.Address()
+	return fmt.Errorf("the wallet has no coin of %d satoshis or more (pay %s, then bweb fund): %w", need, addr, err)
+}
 
 // outcome is what became of a transaction put on the settlement leg.
 type outcome int
