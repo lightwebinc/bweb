@@ -5,6 +5,13 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Fixed
+
+- The buffer an answer is copied through is taken from a pool. One made for
+  every answer cost a twelfth of the server's CPU and most of its
+  collector's work: on a lab node, small objects went from 16,600 to 27,700
+  answers a second at 64 connections.
+
 ## 0.3.0 - 2026-11-24
 
 ### Added
