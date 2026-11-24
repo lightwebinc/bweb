@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,6 +29,12 @@ type Config struct {
 	Listen string `json:"listen"`
 	// Store names where objects are read from.
 	Store StoreConfig `json:"store"`
+	// MetricsListen is an address the server's metrics are served on
+	// (/metrics, Prometheus form); PprofListen one for Go's profiles
+	// (/debug/pprof). Loopback or a private address: neither is for
+	// readers. Optional.
+	MetricsListen string `json:"metrics_listen,omitempty"`
+	PprofListen   string `json:"pprof_listen,omitempty"`
 	// DenyFile is a list of what this server refuses to serve, one entry a
 	// line (see Deny). Optional.
 	DenyFile string `json:"deny_file,omitempty"`
@@ -272,6 +279,21 @@ func LoadConfig(path string) (*Config, error) {
 func (c *Config) check() error {
 	if c.Listen == "" {
 		return errors.New("listen is required")
+	}
+	side := map[string]string{"listen": c.Listen}
+	for name, addr := range map[string]string{"metrics_listen": c.MetricsListen, "pprof_listen": c.PprofListen} {
+		if addr == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			return fmt.Errorf("%s: %q is not an address and a port", name, addr)
+		}
+		for other, a := range side {
+			if a == addr {
+				return fmt.Errorf("%s and %s are the same address", name, other)
+			}
+		}
+		side[name] = addr
 	}
 	if c.Store.Endpoint == "" || c.Store.AccessKey == "" || c.Store.Secret == "" {
 		return errors.New("store: endpoint, access_key and a secret are required")

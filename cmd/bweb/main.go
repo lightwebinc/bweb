@@ -7,6 +7,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,6 +20,15 @@ import (
 var version = "dev"
 
 func main() { os.Exit(serve()) }
+
+// side serves a listener that is not for readers. One that cannot listen
+// is logged and the server goes on: a reader's site does not depend on it.
+func side(name, addr string, h http.Handler) {
+	s := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	if err := s.ListenAndServe(); err != nil {
+		log.Printf("bweb: %s on %s: %v", name, addr, err)
+	}
+}
 
 // serve runs the command and returns its exit status, after everything it
 // deferred.
@@ -53,6 +63,24 @@ func serve() int {
 		log.Fatalf("bweb: deny list: %v", err)
 	}
 	handler := web.NewServer(cfg, store, deny)
+	var metrics *web.Metrics
+	if cfg.MetricsListen != "" {
+		metrics = web.NewMetrics(version)
+		handler.Metrics = metrics
+		store.Instrument(metrics)
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", metrics.Handler())
+		go side("metrics", cfg.MetricsListen, mux)
+	}
+	if cfg.PprofListen != "" {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/debug/pprof/", pprof.Index)
+		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		go side("pprof", cfg.PprofListen, mux)
+	}
 	srv := &http.Server{Addr: cfg.Listen, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -91,6 +119,7 @@ func serve() int {
 			log.Fatalf("bweb: host: %v", err)
 		}
 		adv.Logf = log.Printf
+		adv.Metrics = metrics
 		n, sats := h.Balance()
 		log.Printf("bweb: host %s advertises at %s (%s), wallet %d output(s), %d satoshis", h.Identity(), cfg.Host.URL, cfg.Host.Advertise, n, sats)
 		go func() {

@@ -49,6 +49,8 @@ More in [examples/config](../examples/config).
 | --- | --- | --- | --- |
 | `listen` | yes | | the address and port `bweb` answers on. Normally loopback or a private address, with the front server in front of it |
 | `deny_file` | no | none | a deny list, re-read when it changes ([below](#the-deny-list)). A file named here must exist at start, even empty |
+| `metrics_listen` | no | none | an address for `/metrics`, in Prometheus form ([operations.md](operations.md#metrics)). Loopback or a private address |
+| `pprof_listen` | no | none | an address for Go's profiles under `/debug/pprof`. Loopback or a private address |
 | `sites` | no | none | the sites served. A server with none answers only its health path |
 | `engine` | with a site read from its record | | the node's own overlay engine ([below](#sites-read-from-their-records)) |
 | `host` | no | none | the node's wallet and its view of the chain ([below](#the-hosts-wallet)) |

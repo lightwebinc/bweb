@@ -134,6 +134,8 @@ type Advertiser struct {
 	// Now is the clock; Tick how often the advertiser looks (default 15 s).
 	Now  func() time.Time
 	Tick time.Duration
+	// Metrics, when set, counts what the advertiser does.
+	Metrics *web.Metrics
 
 	last map[string]string // the last line logged for a site
 }
@@ -182,6 +184,7 @@ func (a *Advertiser) Run(ctx context.Context) {
 // run or pass left unmined or unpublished, then mints or renews.
 func (a *Advertiser) Pass(ctx context.Context) {
 	a.readTip(ctx)
+	a.Metrics.Wallet(a.h.Balance())
 	sites := map[string]bool{}
 	for _, s := range a.Served() {
 		sites[s] = true
@@ -340,6 +343,7 @@ func (a *Advertiser) mint(ctx context.Context, site string, prev *Ad, until uint
 	if prev != nil {
 		what = "renewal"
 	}
+	a.Metrics.Ad("minted")
 	a.say(site, "site %s: %s %s minted, expiry %d", site, what, ad.Txid, until)
 	return a.settle(ctx, site, ad, tx)
 }
@@ -392,6 +396,7 @@ func (a *Advertiser) settle(ctx context.Context, site string, ad *Ad, tx *transa
 	if err := a.st.save(a.data); err != nil {
 		return fmt.Errorf("state: %w", err)
 	}
+	a.Metrics.Ad("mined")
 	a.say(site, "site %s: advertisement %s mined at height %d", site, ad.Txid, height)
 	return a.publish(ctx, site, ad)
 }
@@ -421,6 +426,7 @@ func (a *Advertiser) drop(ctx context.Context, site string, ad *Ad) error {
 	if err := a.returnCoin(ctx, ad.Txid, ad.Coin); err != nil {
 		return err
 	}
+	a.Metrics.Ad("dropped")
 	if prev != nil {
 		a.st.Ads[site] = prev
 	} else {
@@ -479,6 +485,7 @@ func (a *Advertiser) publish(ctx context.Context, site string, ad *Ad) error {
 	if err := a.st.save(a.data); err != nil {
 		return fmt.Errorf("state: %w", err)
 	}
+	a.Metrics.Ad("published")
 	a.say(site, "site %s: advertisement %s published, expiry %d", site, ad.Txid, ad.Expiry)
 	return nil
 }
