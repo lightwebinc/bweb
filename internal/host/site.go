@@ -184,6 +184,11 @@ func (p *Publisher) record(site string, s *Settings, st *SiteState, seq uint64, 
 	if _, ok := storerec.S3Name(s.Bucket); !ok {
 		return nil, fmt.Errorf("bucket %s has no S3 name, so no web node could read it", s.Bucket)
 	}
+	// A site is one bucket's for good: every token of a chain names the
+	// bucket its first one did, and a host refuses one that does not.
+	if st.Settings != nil && (s.Bucket != st.Settings.Bucket || !strings.EqualFold(s.BucketID, st.Settings.BucketID)) {
+		return nil, fmt.Errorf("a site keeps its bucket: this one is %s (%s); another bucket is another site, minted with bweb site mint", st.Settings.Bucket, st.Settings.BucketID)
+	}
 	tree, err := chainHash(st.Tree.Txid)
 	if err != nil {
 		return nil, err
@@ -269,7 +274,9 @@ func (p *Publisher) Update(ctx context.Context, site string, s Settings) error {
 		return fmt.Errorf("no site %s in %s", site, sitesPath(p.data))
 	}
 	if st.Next != nil || st.Want != nil {
-		if err := p.Advance(ctx, site); err != nil {
+		// An engine that has not taken the earlier token does not hold the
+		// next one back: only a token still unbuilt or unmined does.
+		if err := p.Advance(ctx, site); err != nil && (st.Next != nil || st.Want != nil) {
 			return fmt.Errorf("finishing what was started before: %w", err)
 		}
 	}
@@ -376,9 +383,18 @@ func (p *Publisher) Advance(ctx context.Context, site string) error {
 				return fmt.Errorf("token %s was refused (%w): %w", st.Next.Txid, err, rerr)
 			}
 			dropped := st.Next.Txid
+			if st.Token == nil {
+				// The first token: what was asked for is kept, so the
+				// next command builds it again. A site with no token and
+				// nothing asked could not be finished by any command.
+				st.Want = st.NextSettings
+			}
 			st.Next, st.NextSettings = nil, nil
 			if serr := p.save(); serr != nil {
 				return fmt.Errorf("state: %w", serr)
+			}
+			if st.Token == nil {
+				return fmt.Errorf("the first token %s was refused and is dropped; bweb site publish builds it again (if its chain output %s was spent some other way, the site cannot be minted: mint another): %w", dropped, st.Tree.Txid, err)
 			}
 			return fmt.Errorf("token %s was refused and is dropped; the site stays at seq %d: %w", dropped, st.Seq, err)
 		case pending:

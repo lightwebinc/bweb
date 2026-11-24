@@ -141,9 +141,17 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 		if !ok {
 			return fmt.Errorf("no site %q held (bweb site show lists them)", *site)
 		}
+		// The newest settings asked for: a change still on its way is
+		// what the next one builds on, or it would be undone.
 		cur := st.Settings
 		if st.NextSettings != nil {
 			cur = st.NextSettings
+		}
+		if st.Want != nil {
+			cur = st.Want
+		}
+		if set["bucket"] || set["bucket-id"] {
+			return errors.New("a site keeps its bucket: -bucket and -bucket-id are for site mint")
 		}
 		if cur == nil {
 			return fmt.Errorf("site %s has no token yet: bweb site publish finishes its mint", *site)

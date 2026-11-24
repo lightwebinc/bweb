@@ -114,6 +114,19 @@ func TestSiteMintAndUpdate(t *testing.T) {
 	}
 	r.unspent(h)
 
+	// A site keeps its bucket: another one is refused before anything is
+	// built, as a host would refuse the token.
+	other := next
+	other.Bucket = "other_qwhzmxktpv"
+	if err := p.Update(ctx, site, other); err == nil || !strings.Contains(err.Error(), "keeps its bucket") {
+		t.Fatalf("another bucket: %v", err)
+	}
+	other = next
+	other.BucketID = strings.Repeat("03", 32)
+	if err := p.Update(ctx, site, other); err == nil {
+		t.Fatal("another bucket id was not refused")
+	}
+
 	// Settings a record refuses are refused before anything is built.
 	bad := docs
 	bad.Hosts = []string{"Not A Host"}
@@ -219,4 +232,53 @@ func TestPublisherIdentityFile(t *testing.T) {
 	if _, err := NewPublisher(context.Background(), h, c); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A first token the network refuses, because the site's chain output was
+// spent some other way, leaves the site with what was asked for: the next
+// command builds the token again and says why it cannot be.
+func TestSiteFirstTokenRefused(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	p, h := r.publisher()
+	defer h.Close()
+	// The chain output is sent and no block comes: the mint stops there.
+	r.chain.SetHold(true)
+	p.Wait = 300 * time.Millisecond
+	site, err := p.Mint(ctx, docs)
+	if site == "" || err == nil || !strings.Contains(err.Error(), "not mined yet") {
+		t.Fatalf("with the chain holding: %q %v", site, err)
+	}
+	r.chain.SetHold(false)
+	r.chain.Mine()
+	st, _ := p.Site(site)
+	if !r.chain.Mined(st.Tree.Txid) {
+		t.Fatal("the chain output did not mine")
+	}
+	// Its output is spent by another transaction of the owner's key.
+	ptx, _ := transaction.NewTransactionFromHex(st.Tree.RawHex)
+	tx := transaction.NewTransaction()
+	tx.AddInputFromTx(ptx, 0, siterec.SiteChainDerivation.Unlocker(ctx, h.Wallet, h.Wallet.Originator))
+	lock, _ := h.Wallet.Signer().FundScript()
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: 0, LockingScript: lock})
+	if err := tx.Sign(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.chain.Send(tx); err != nil {
+		t.Fatal(err)
+	}
+	r.chain.Mine()
+
+	p.Wait = 5 * time.Second
+	for i := 0; i < 2; i++ {
+		err = p.Advance(ctx, site)
+		if err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("pass %d: %v (logs %v)", i, err, r.logs)
+		}
+		st, _ = p.Site(site)
+		if st.Want == nil || st.Next != nil || st.Token != nil || st.Want.Index != "index.html" {
+			t.Fatalf("pass %d: the site lost what was asked for: %+v", i, st)
+		}
+	}
+	r.unspent(h)
 }

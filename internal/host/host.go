@@ -112,6 +112,9 @@ func open(c web.HostConfig, identityFile string) (*Host, error) {
 		return nil, ErrNoHost
 	}
 	if identityFile != "" {
+		if _, err := os.Stat(identityFile); err != nil {
+			return nil, fmt.Errorf("identity_file: %w", err)
+		}
 		if err := os.MkdirAll(WalletDir(c.Data), 0o700); err != nil {
 			return nil, err
 		}
@@ -133,6 +136,9 @@ func open(c web.HostConfig, identityFile string) (*Host, error) {
 	}
 	if err != nil {
 		unlock()
+		if identityFile != "" {
+			return nil, fmt.Errorf("identity_file %s: %w", identityFile, err)
+		}
 		return nil, fmt.Errorf("wallet (run bweb init first): %w", err)
 	}
 	mainnet := c.Network == "main"

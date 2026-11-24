@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -292,6 +293,9 @@ func (c *Config) check() error {
 	}
 	if err := c.Publisher.check(); err != nil {
 		return err
+	}
+	if c.Publisher.Data != "" && c.Host.Data != "" && filepath.Clean(c.Publisher.Data) == filepath.Clean(c.Host.Data) {
+		return errors.New("publisher.data and host.data are the same directory: a publisher's coin and a host's are kept apart, each under its own key")
 	}
 	if c.Host.URL != "" {
 		if u, err := url.Parse(c.Engine.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
