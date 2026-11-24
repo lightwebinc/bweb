@@ -393,6 +393,17 @@ func adsTx(items []*item, coin mint.Input, change *script.Script, fees mint.Fees
 	if dust == 0 {
 		dust = fees.Floor
 	}
+	spendable := func(in *mint.Input) bool {
+		return in != nil && in.Tx != nil && in.Unlocker != nil && int(in.Vout) < len(in.Tx.Outputs) && in.Tx.Outputs[in.Vout] != nil
+	}
+	if !spendable(&coin) {
+		return nil, errors.New("the coin that pays is not an output of its transaction")
+	}
+	for _, it := range items {
+		if it.prev != nil && !spendable(it.prev) {
+			return nil, fmt.Errorf("site %s: the advertisement to renew is not an output of its transaction", it.site)
+		}
+	}
 	for pass := 0; pass < 6; pass++ {
 		tx := transaction.NewTransaction()
 		var in uint64
@@ -542,25 +553,33 @@ func (a *Advertiser) mint(ctx context.Context, batch []due) (int, error) {
 }
 
 // finish carries a transaction a previous pass or run left unmined: rebuilt
-// with what it spends, sent again and waited for. group is its sites in the
-// order of their outputs, which is the order of the inputs that renew.
+// with what it spends, sent again and waited for. group is the sites the
+// state still holds of it, in the order of their outputs. Each input is
+// given its source by the output it spends, so a group that has lost sites
+// (drop settles each on its own) is rebuilt as well as a whole one.
 func (a *Advertiser) finish(ctx context.Context, group []string) error {
 	first := a.st.Ads[group[0]]
 	tx, err := transaction.NewTransactionFromHex(first.RawHex)
 	if err != nil {
 		return fmt.Errorf("advertisement %s in the state: %w", first.Txid, err)
 	}
-	// Each input's source, for a leg that wants it: the advertisements
-	// renewed first, then the wallet coin.
-	at := 0
+	input := func(txid string, vout uint32) *transaction.TransactionInput {
+		for _, in := range tx.Inputs {
+			if in.SourceTXID != nil && in.SourceTXID.String() == txid && in.SourceTxOutIndex == vout {
+				return in
+			}
+		}
+		return nil
+	}
 	parents := map[string]*transaction.Transaction{}
 	for _, site := range group {
 		prev := a.st.Ads[site].Renews
 		if prev == nil {
 			continue
 		}
-		if at >= len(tx.Inputs) {
-			return fmt.Errorf("advertisement %s in the state renews more than it spends", first.Txid)
+		in := input(prev.Txid, prev.Vout)
+		if in == nil {
+			return fmt.Errorf("advertisement %s in the state does not spend the one it renews for site %s", first.Txid, site)
 		}
 		ptx := parents[prev.Txid]
 		if ptx == nil {
@@ -569,17 +588,18 @@ func (a *Advertiser) finish(ctx context.Context, group []string) error {
 			}
 			parents[prev.Txid] = ptx
 		}
-		tx.Inputs[at].SourceTransaction = ptx
-		at++
+		in.SourceTransaction = ptx
 	}
-	if first.Coin != nil && at < len(tx.Inputs) {
-		ctx2, cancel := context.WithTimeout(ctx, 30*time.Second)
-		ptx, err := a.newPayer().Parent(ctx2, *first.Coin)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("the coin advertisement %s spends: %w", first.Txid, err)
+	if first.Coin != nil {
+		if in := input(first.Coin.TxID, first.Coin.Vout); in != nil {
+			ctx2, cancel := context.WithTimeout(ctx, 30*time.Second)
+			ptx, err := a.newPayer().Parent(ctx2, *first.Coin)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("the coin advertisement %s spends: %w", first.Txid, err)
+			}
+			in.SourceTransaction = ptx
 		}
-		tx.Inputs[at].SourceTransaction = ptx
 	}
 	return a.settle(ctx, group, tx)
 }
@@ -612,9 +632,14 @@ func (a *Advertiser) settle(ctx context.Context, group []string, tx *transaction
 	for _, site := range group {
 		a.Metrics.Ad("mined")
 		a.say(site, "site %s: advertisement %s mined at height %d", site, txid, height)
-		if err := a.publish(ctx, site, a.st.Ads[site]); err != nil && ctx.Err() == nil {
+		if err := a.submit(ctx, site, a.st.Ads[site]); err != nil && ctx.Err() == nil {
 			a.say(site, "site %s: %v", site, err)
 		}
+	}
+	// One write for them all. A stop before it publishes again, and an
+	// engine that holds an advertisement says so.
+	if err := a.st.save(a.data); err != nil {
+		return fmt.Errorf("state: %w", err)
 	}
 	return nil
 }
@@ -624,32 +649,47 @@ func (a *Advertiser) settle(ctx context.Context, group []string, tx *transaction
 // forgotten when a mined transaction spent it. Each advertisement it
 // renewed stands again when that one's output is unspent; when a mined
 // transaction spent it, the site has none and the next pass mints afresh.
-// A chain that does not answer, or that shows any of them spent by a
-// transaction not yet mined, changes nothing: the next pass asks again.
+//
+// Each site is settled on what the chain says of its own advertisement. A
+// site the chain does not answer for, or whose advertisement is spent by a
+// transaction not yet mined, keeps its place in the dropped transaction
+// and is asked about again at the next pass; the other sites do not wait
+// for it. A coin the chain does not answer for changes nothing for anyone:
+// the state must go on naming it.
 func (a *Advertiser) drop(ctx context.Context, group []string) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second+time.Duration(len(group))*2*time.Second)
 	defer cancel()
 	first := a.st.Ads[group[0]]
 	stands := map[string]*Ad{}
+	var unknown []string
+	var why error
 	for _, site := range group {
 		prev := a.st.Ads[site].Renews
 		if prev == nil {
 			continue
 		}
 		spent, err := a.spent(ctx, first.Txid, prev.Txid, prev.Vout)
-		if err != nil {
-			return fmt.Errorf("the advertisement it renews for site %s: %w", site, err)
-		}
-		if !spent {
+		switch {
+		case err != nil:
+			unknown = append(unknown, site)
+			why = fmt.Errorf("the advertisement it renews for site %s: %w", site, err)
+		case !spent:
 			stands[site] = prev
 		}
 	}
-	// The chain has answered for what it renews: now the coin, then the
-	// state. Returning a coin twice changes nothing.
+	// Now the coin, then the state. Returning a coin twice changes
+	// nothing, and the sites kept go on naming it.
 	if err := a.returnCoin(ctx, first.Txid, first.Coin); err != nil {
 		return err
 	}
+	kept := map[string]bool{}
+	for _, site := range unknown {
+		kept[site] = true
+	}
 	for _, site := range group {
+		if kept[site] {
+			continue
+		}
 		a.Metrics.Ad("dropped")
 		if prev := stands[site]; prev != nil {
 			a.st.Ads[site] = prev
@@ -659,6 +699,9 @@ func (a *Advertiser) drop(ctx context.Context, group []string) error {
 	}
 	if err := a.st.save(a.data); err != nil {
 		return fmt.Errorf("state: %w", err)
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("%d of its %d site(s) wait for the chain: %w", len(unknown), len(group), why)
 	}
 	return nil
 }
@@ -677,9 +720,22 @@ func (a *Advertiser) adHeld(ctx context.Context, site string, ad *Ad) (bool, err
 	return false, nil
 }
 
-// publish submits a mined advertisement, alone with its proof, to the
-// site's topic at the engine. An engine that holds it already says so.
+// publish submits a mined advertisement and records that the engine took
+// it.
 func (a *Advertiser) publish(ctx context.Context, site string, ad *Ad) error {
+	if err := a.submit(ctx, site, ad); err != nil {
+		return err
+	}
+	if err := a.st.save(a.data); err != nil {
+		return fmt.Errorf("state: %w", err)
+	}
+	return nil
+}
+
+// submit submits a mined advertisement, with its transaction's proof, to
+// the site's topic at the engine, and marks it published. An engine that
+// holds it already says so. The caller saves the state.
+func (a *Advertiser) submit(ctx context.Context, site string, ad *Ad) error {
 	tx, err := funding.Rebuild(ad.RawHex, ad.BumpHex, "")
 	if err != nil {
 		return err
@@ -707,9 +763,6 @@ func (a *Advertiser) publish(ctx context.Context, site string, ad *Ad) error {
 		}
 	}
 	ad.Published = true
-	if err := a.st.save(a.data); err != nil {
-		return fmt.Errorf("state: %w", err)
-	}
 	a.Metrics.Ad("published")
 	a.say(site, "site %s: advertisement %s published, expiry %d", site, ad.Txid, ad.Expiry)
 	return nil

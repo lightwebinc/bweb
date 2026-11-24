@@ -257,14 +257,14 @@ What the node does, by itself:
 
 | When | It |
 | --- | --- |
-| A served site has no advertisement (and, with `terms`, has terms open) | mints one. Every advertisement due at one time, first or renewal, goes in one transaction paid by one wallet coin (up to 64 in a transaction); the change returns to the wallet. A node's sites take one block however many they are |
+| A served site has no advertisement (and, with `terms`, has terms open) | mints one. Every advertisement due at one time, first or renewal, goes in one transaction paid by one wallet coin, 64 to a transaction; the change returns to the wallet. Up to 64 sites take one block; each further 64 take a further coin, or wait a block for the change |
 | An advertisement is within `renew_before_seconds` of its expiry | renews it with a successor that spends it, so it keeps its place in a race |
 | `host.url` or the location changes | renews at once, saying the new values |
 | A transaction mines | submits it, alone with its proof, to the site's topic at the engine |
 | A site stops being served (closed, not public, taken out of the file) | stops renewing; the advertisement runs out at its expiry |
 | The wallet has no coin | logs the address to pay and mints nothing |
 | No coin is large enough for all that is due | pays for the first half with one coin, and so on down to one; the rest follow from the wallet's next coin |
-| The network refuses a transaction (an input was spent some other way) | drops it whole. Its coin returns to the wallet when the chain shows it unspent; each advertisement it renewed stands again, or, when that one was spent, the next pass mints afresh |
+| The network refuses a transaction (an input was spent some other way) | drops it. Its coin returns to the wallet when the chain shows it unspent; each advertisement it renewed stands again, or, when that one was spent, the next pass mints afresh. A site whose advertisement is spent by a transaction not yet mined waits for the chain's answer; the other sites do not wait for it |
 | The engine does not take a mined advertisement | logs it (`is the site in the engine's BWEB_SITES?`) and offers it again every pass; it is still renewed in its time |
 
 Each transaction is written to `ads.json` in the data directory, with the

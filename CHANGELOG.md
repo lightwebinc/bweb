@@ -7,11 +7,12 @@ until 1.0, a minor release may change the configuration.
 
 ### Changed
 
-- Advertisements due at one time share a transaction: a node's sites are
-  advertised, and renewed, in one block with one coin and one fee, however
-  many they are (up to 64 in a transaction). Before, each took a
-  transaction and a block of its own. `ads.json` keeps its form, and a
-  transaction an earlier version left unmined is finished as before.
+- Advertisements due at one time share a transaction, 64 to a transaction:
+  up to 64 sites are advertised, and renewed, in one block with one coin
+  and one fee. Before, each took a transaction and a block of its own.
+  `ads.json` keeps its form, and a transaction an earlier version left
+  unmined is finished as before. Going back to 0.3.0: let a transaction of
+  several advertisements mine first; 0.3.0 cannot finish one.
 
 ### Fixed
 

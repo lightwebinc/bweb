@@ -778,3 +778,125 @@ func TestAdvertiseBatchSmallCoins(t *testing.T) {
 	}
 	r.unspent(h)
 }
+
+// A transaction that renews some sites and first advertises others, left
+// unmined when the process stops, is rebuilt by the next one with each
+// input's source in its place.
+func TestAdvertiseBatchResumesMixed(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Advertise = "always"
+	all := sites(5)
+	r.served = []string{all[0], all[2], all[4]}
+	ctx := context.Background()
+	a, h := r.advertiser()
+	a.Pass(ctx)
+	coins, _ := h.Balance()
+	h.Close()
+
+	// Two more sites, sorted between the three; the settlement leg down.
+	r.served = all
+	r.now = r.now.Add(80000 * time.Second)
+	good := r.cfg.Settle
+	r.cfg.Settle = "arcade:http://127.0.0.1:1"
+	a, h = r.advertiser()
+	a.Wait = 200 * time.Millisecond
+	a.Pass(ctx)
+	pending := a.Ads()
+	for i, s := range all {
+		p := pending[s]
+		if p.BumpHex != "" || p.Coin == nil || p.Vout != uint32(i) || (p.Renews == nil) != (i%2 == 1) {
+			t.Fatalf("site %d pending: %+v (logs %v)", i, p, r.logs)
+		}
+	}
+	h.Close()
+	r.cfg.Settle = good
+	a, h = r.advertiser()
+	defer h.Close()
+	a.Pass(ctx)
+	txid := pending[all[0]].Txid
+	tx := r.chain.Tx(txid)
+	if tx == nil || len(tx.Inputs) != 4 || len(tx.Outputs) != 6 {
+		t.Fatalf("after the restart the transaction is not on the chain as built (logs %v)", r.logs)
+	}
+	for i, s := range all {
+		if ad := a.Ads()[s]; ad.Txid != txid || ad.BumpHex == "" || !ad.Published || ad.Coin != nil || ad.Renews != nil {
+			t.Fatalf("site %d after the restart: %+v (logs %v)", i, ad, r.logs)
+		}
+	}
+	if after, _ := h.Balance(); after != coins {
+		t.Fatalf("wallet outputs %d, were %d", after, coins)
+	}
+	r.unspent(h)
+}
+
+// A refused renewal of several, one of whose advertisements is spent by a
+// transaction not yet mined: the chain cannot say yet what became of that
+// one, so its site waits; the other sites' advertisements stand at once
+// and are renewed at the next pass without it. When the spend mines, the
+// site that waited is advertised afresh.
+func TestAdvertiseBatchRefusedOneUnknown(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Advertise = "always"
+	r.served = sites(3)
+	ctx := context.Background()
+	a, h := r.advertiser()
+	defer h.Close()
+	a.Pass(ctx)
+	old := a.Ads()
+	r.now = r.now.Add(80000 * time.Second)
+
+	// The middle site's advertisement is spent by a transaction the chain
+	// holds unmined.
+	r.chain.SetHold(true)
+	ptx, err := transaction.NewTransactionFromHex(old[r.served[1]].RawHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spend := transaction.NewTransaction()
+	spend.AddInputFromTx(ptx, old[r.served[1]].Vout, siterec.ServeDerivation.Unlocker(ctx, h.Wallet, h.Wallet.Originator))
+	lock, _ := h.Wallet.Signer().FundScript()
+	spend.AddOutput(&transaction.TransactionOutput{Satoshis: 0, LockingScript: lock})
+	if err := spend.Sign(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.chain.Send(spend); err != nil {
+		t.Fatal(err)
+	}
+	a.Wait = 300 * time.Millisecond
+	a.Pass(ctx)
+	ads := a.Ads()
+	if w := ads[r.served[1]]; w.Renews == nil || w.BumpHex != "" {
+		t.Fatalf("the site the chain cannot answer for did not keep its place: %+v (logs %v)", w, r.logs)
+	}
+	for _, i := range []int{0, 2} {
+		if got := ads[r.served[i]]; got.Txid != old[r.served[i]].Txid || got.Renews != nil {
+			t.Fatalf("site %d waits with it: %+v (logs %v)", i, got, r.logs)
+		}
+	}
+	// The next pass renews the two; the third still waits.
+	a.Pass(ctx)
+	ads = a.Ads()
+	if ads[r.served[0]].Txid == old[r.served[0]].Txid || ads[r.served[0]].Txid != ads[r.served[2]].Txid {
+		t.Fatalf("the two were not renewed together: %+v (logs %v)", ads, r.logs)
+	}
+	if w := ads[r.served[1]]; w.Renews == nil {
+		t.Fatalf("the waiting site moved before the chain answered: %+v", w)
+	}
+	// The spend mines (with the two's renewal): the third is advertised
+	// afresh, and everything settles.
+	r.chain.SetHold(false)
+	r.chain.Mine()
+	for i := 0; i < 4; i++ {
+		a.Pass(ctx)
+	}
+	ads = a.Ads()
+	for i, s := range r.served {
+		if ad := ads[s]; ad.BumpHex == "" || !ad.Published || ad.Renews != nil || ad.Coin != nil {
+			t.Fatalf("site %d at the end: %+v (logs %v)", i, ad, r.logs)
+		}
+	}
+	if tx := r.chain.Tx(ads[r.served[1]].Txid); tx == nil || len(tx.Inputs) != 1 {
+		t.Fatalf("the site that waited was not advertised afresh")
+	}
+	r.unspent(h)
+}

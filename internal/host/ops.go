@@ -160,7 +160,9 @@ func (a *ops) refused(ctx context.Context, tx *transaction.Transaction, err erro
 	if errors.Is(err, producer.ErrRefused) || errors.Is(err, publish.ErrArcadeRefused) || errors.Is(err, nodeapi.ErrDoubleSpent) {
 		return true
 	}
-	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	// Every input is asked about: a transaction of many advertisements
+	// has many.
+	sctx, cancel := context.WithTimeout(ctx, 15*time.Second+time.Duration(len(tx.Inputs))*time.Second)
 	defer cancel()
 	return errors.Is(a.h.View.Chain.SpentElsewhere(sctx, tx), nodeapi.ErrDoubleSpent)
 }
