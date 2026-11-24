@@ -134,7 +134,69 @@ What one serving challenge found.
 | 8 | at | uint | Unix seconds, when the challenge ended |
 | 9 | auditor | 33 bytes | the key of whoever ran it, as bstore's key rule |
 
-## 6. The race
+## 6. Transactions and derivations
+
+Everything here is bcommon's and bstore's machinery, with bweb's own values.
+
+| What | Value |
+| --- | --- |
+| BRC-43 protocol of every public derivation | `[1, "bweb"]` (security level 1) |
+| Site token lock and field signature | key id `site` |
+| The outputs of trees that pay for a site's first token | key id `site-chain` |
+| Hosting terms record output and field signature | key id `terms` |
+| Hosting output lock | key id `hosting` |
+| Serving advertisement lock and field signature | key id `serve` |
+| Outcome carrier record output and field signature; the trees that fund outcomes | key id `outcome` |
+| Site token tag | `62 77 01` (`"bw"` `0x01`) |
+| Funding-output tag | `62 77 02` |
+| Hosting-output tag | `62 77 03` |
+| Serving advertisement tag | `62 77 04` |
+| Hosting terms tag | `62 77 05` |
+
+Every derivation a host or a reader checks is BRC-42 derivation with BRC-43's
+`anyone` counterparty, as in bstore: the signer's wallet derives with
+`forSelf = true`, and anyone derives the same public key from the identity key
+alone.
+
+**Site token.** A mined transaction with exactly one claiming output of 1
+satoshi:
+
+```text
+<derive(owner, "site")> OP_CHECKSIG <62 77 01> <site record> <signature> OP_2DROP OP_DROP
+```
+
+The signature is the owner's strict low-S DER signature over `SHA-256(field 1
+|| field 2)` under the locking key. A token at `seq > 0` spends the token at
+`seq - 1`; a token at `seq` 0 spends exactly one output of the owner's site
+chain tree (key id `site-chain`), and `site` is
+`SHA-256("bweb site id v1" || txid || uint32be(vout))` of that outpoint. A
+token's output is spent only by its successor; a site whose latest token is
+spent otherwise is **closed**.
+
+**Hosting terms.** A mined transaction with a hosting output and a terms
+output. The hosting output is
+
+```text
+<derive(owner, "hosting")> OP_CHECKSIG <62 77 03> OP_DROP
+```
+
+with the race's value, spendable by the owner alone until it is spent by the
+settlement (section 7) or reclaimed after the deadline. The terms output, 1
+satoshi, carries the terms record as a tagged PushDrop under key id `terms`
+(tag `62 77 05`), and the record's `txid` and `vout` name the hosting output
+in the same transaction.
+
+**Serving advertisement.** A mined PushDrop of 1 satoshi under
+`derive(host, "serve")`, tag `62 77 04`, one field (the record) and the
+host's signature over it. Canceled by spending; renewed by a successor that
+spends it. A host may mint its advertisements for many sites in one
+transaction.
+
+**Outcome.** An unmined carrier (bcommon `carrier.Mint`, as bstore's section
+13.2) whose record is the outcome, funded by the auditor's funding tree of
+key id `outcome`.
+
+## 7. The race
 
 As bstore's race, unchanged: an advertisement is a candidate from its first
 sight until its expiry; candidates are ranked by first sight, ties broken by
