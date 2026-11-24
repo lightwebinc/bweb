@@ -2,8 +2,10 @@ package host
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,7 +36,10 @@ type engine struct {
 	terms map[string]bool
 	took  []string // "<topic> <txid>" of each submission admitted
 	held  map[string]map[string]bool
+	beefs map[string][]string // by site: each advertisement held, base64
 	fail  bool
+	// deaf answers a submission as an engine that admits nothing does.
+	deaf bool
 }
 
 func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +56,13 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if q.Query.Kind == "terms" && e.terms[q.Query.Site] {
 			outs = `[{"beef":"AA==","outputIndex":0}]`
 		}
+		if q.Query.Kind == "ads" {
+			var items []string
+			for _, b := range e.beefs[q.Query.Site] {
+				items = append(items, `{"beef":"`+b+`","outputIndex":0}`)
+			}
+			outs = "[" + strings.Join(items, ",") + "]"
+		}
 		_, _ = io.WriteString(w, `{"type":"output-list","outputs":`+outs+`}`)
 	case "/submit":
 		if e.fail {
@@ -58,6 +70,10 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		topic := r.Header.Get("x-topics")
+		if e.deaf {
+			_, _ = io.WriteString(w, `{"`+topic+`":{"outputsToAdmit":[],"coinsToRetain":[]}}`)
+			return
+		}
 		site, ok := siterec.TopicSite(topic)
 		if !ok {
 			http.Error(w, "topic", http.StatusBadRequest)
@@ -89,6 +105,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.held[topic][tx.TxID().String()] = true
 		e.took = append(e.took, topic+" "+tx.TxID().String())
+		sx := hex.EncodeToString(site[:])
+		e.beefs[sx] = append(e.beefs[sx], base64.StdEncoding.EncodeToString(body))
 		_, _ = io.WriteString(w, `{"`+topic+`":{"outputsToAdmit":[0],"coinsToRetain":[]}}`)
 	default:
 		http.NotFound(w, r)
@@ -111,7 +129,7 @@ func newRig(t *testing.T) *rig {
 	chain := testchain.New(700)
 	srv := httptest.NewServer(chain)
 	t.Cleanup(srv.Close)
-	eng := &engine{t: t, chain: chain, terms: map[string]bool{}, held: map[string]map[string]bool{}}
+	eng := &engine{t: t, chain: chain, terms: map[string]bool{}, held: map[string]map[string]bool{}, beefs: map[string][]string{}}
 	esrv := httptest.NewServer(eng)
 	t.Cleanup(esrv.Close)
 	data := filepath.Join(t.TempDir(), "data")
@@ -159,9 +177,8 @@ func (r *rig) advertiser() (*Advertiser, *Host) {
 		r.t.Fatal(err)
 	}
 	a.Now = func() time.Time { return r.now }
-	a.Logf = func(f string, args ...any) { r.logs = append(r.logs, f) }
-	a.payer.Timeout = 5 * time.Second
-	a.payer.Poll = 20 * time.Millisecond
+	a.Logf = func(f string, args ...any) { r.logs = append(r.logs, fmt.Sprintf(f, args...)) }
+	a.Wait, a.Poll = 5*time.Second, 20*time.Millisecond
 	return a, h
 }
 
@@ -254,6 +271,141 @@ func TestAdvertise(t *testing.T) {
 	if got := r.took(); len(got) != 4 || !strings.HasPrefix(got[3], "tm_bweb_"+siteB+" ") {
 		t.Fatalf("published %v", got)
 	}
+	r.unspent(h)
+}
+
+// unspent fails when the wallet holds a coin the chain shows spent.
+func (r *rig) unspent(h *Host) {
+	r.t.Helper()
+	for _, o := range h.Wallet.Pool.Outputs() {
+		by, err := h.View.Chain.Spender(context.Background(), o.TxID, o.Vout)
+		// A spender that never mined (a dropped transaction of ours) is none.
+		if err != nil || (by != "" && r.chain.Mined(by)) {
+			r.t.Fatalf("the wallet holds %s:%d, which the chain shows spent by %q (%v)", o.TxID, o.Vout, by, err)
+		}
+	}
+}
+
+// A renewal the network refuses, because the advertisement it renews was
+// spent some other way, is dropped: its coin returns to the wallet, the
+// site's advertisement is forgotten, and the next pass mints afresh. The
+// same when the refusal meets a new process.
+func TestAdvertiseRefused(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		r := newRig(t)
+		r.cfg.Advertise = "always"
+		r.served = []string{siteA}
+		ctx := context.Background()
+		a, h := r.advertiser()
+		a.Pass(ctx)
+		ad := a.Ads()[siteA]
+		if !ad.Published {
+			t.Fatalf("%+v", ad)
+		}
+		coins, _ := h.Balance()
+		r.now = r.now.Add(80000 * time.Second)
+		if restart {
+			// The settlement leg is down: the renewal reaches the state and
+			// not the network, and the process stops.
+			h.Close()
+			good := r.cfg.Settle
+			r.cfg.Settle = "arcade:http://127.0.0.1:1"
+			a, h = r.advertiser()
+			a.Wait = 200 * time.Millisecond
+			a.Pass(ctx)
+			if p := a.Ads()[siteA]; p.Renews == nil || p.Coin == nil || p.BumpHex != "" {
+				t.Fatalf("restart %t: no pending renewal: %+v (logs %v)", restart, p, r.logs)
+			}
+			h.Close()
+			r.cfg.Settle = good
+			a, h = r.advertiser()
+		}
+		// Spent by a transaction that mined: one of the host's own key,
+		// from another copy of its wallet, say.
+		other := r.spendAd(h, ad)
+		a.Pass(ctx)
+		if got, held := a.Ads()[siteA]; held && got.Renews != nil {
+			t.Fatalf("restart %t: the refused renewal is still pending: %+v (logs %v)", restart, got, r.logs)
+		}
+		if after, _ := h.Balance(); after != coins {
+			t.Fatalf("restart %t: wallet outputs %d, were %d: the refused renewal's coin was not returned (logs %v)", restart, after, coins, r.logs)
+		}
+		r.unspent(h)
+		// Afresh: an advertisement that renews nothing.
+		_ = other
+		a.Pass(ctx)
+		fresh := a.Ads()[siteA]
+		if !fresh.Published || fresh.Txid == ad.Txid {
+			t.Fatalf("restart %t: not minted afresh: %+v (logs %v)", restart, fresh, r.logs)
+		}
+		if tx := r.chain.Tx(fresh.Txid); tx == nil || len(tx.Inputs) != 1 {
+			t.Fatalf("restart %t: the fresh advertisement spends %d inputs", restart, len(tx.Inputs))
+		}
+		r.unspent(h)
+		h.Close()
+	}
+}
+
+// spendAd mines a transaction that spends ad's output under the host's key,
+// and returns its txid.
+func (r *rig) spendAd(h *Host, ad Ad) string {
+	r.t.Helper()
+	hold := r.chain.Waiting() > 0
+	ctx := context.Background()
+	ptx, err := transaction.NewTransactionFromHex(ad.RawHex)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	tx := transaction.NewTransaction()
+	tx.AddInputFromTx(ptx, ad.Vout, siterec.ServeDerivation.Unlocker(ctx, h.Wallet, h.Wallet.Originator))
+	lock, _ := h.Wallet.Signer().FundScript()
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: 0, LockingScript: lock})
+	if err := tx.Sign(); err != nil {
+		r.t.Fatal(err)
+	}
+	r.chain.SetHold(false)
+	if err := r.chain.Send(tx); err != nil {
+		r.t.Fatalf("spending the advertisement: %v", err)
+	}
+	r.chain.Mine()
+	if !r.chain.Mined(tx.TxID().String()) {
+		r.t.Fatalf("the spend did not mine (hold was %t)", hold)
+	}
+	return tx.TxID().String()
+}
+
+// An engine that admits nothing and does not list the advertisement has
+// not taken it: it stays unpublished and is offered again. One that lists
+// it has.
+func TestAdvertiseEngineAdmitsNothing(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Advertise = "always"
+	r.served = []string{siteA}
+	ctx := context.Background()
+	r.eng.deaf = true
+	a, h := r.advertiser()
+	defer h.Close()
+	a.Pass(ctx)
+	ad := a.Ads()[siteA]
+	if ad.BumpHex == "" || ad.Published {
+		t.Fatalf("with an engine that admits nothing: %+v", ad)
+	}
+	if !strings.Contains(strings.Join(r.logs, "\n"), "BWEB_SITES") {
+		t.Fatalf("the operator was not told: %v", r.logs)
+	}
+	r.eng.deaf = false
+	a.Pass(ctx)
+	if got := a.Ads()[siteA]; got.Txid != ad.Txid || !got.Published {
+		t.Fatalf("once the engine takes it: %+v", got)
+	}
+	// Offered again to an engine that holds it: it admits nothing, lists
+	// it, and that is published.
+	a.st.Ads[siteA].Published = false
+	r.eng.deaf = true
+	a.Pass(ctx)
+	if got := a.Ads()[siteA]; !got.Published {
+		t.Fatalf("an engine that holds it already: %+v", got)
+	}
 }
 
 // "always" advertises a served site that has no terms.
@@ -300,7 +452,7 @@ func TestAdvertiseResumes(t *testing.T) {
 	// its coin and what it renews, unmined, when the process stops.
 	r.chain.SetHold(true)
 	r.now = r.now.Add(80000 * time.Second)
-	a.payer.Timeout = 300 * time.Millisecond
+	a.Wait = 300 * time.Millisecond
 	a.Pass(ctx)
 	pending := a.Ads()[siteA]
 	if pending.Txid == ad.Txid || pending.BumpHex != "" || pending.Coin == nil || pending.Renews == nil || pending.Renews.Txid != ad.Txid {

@@ -258,11 +258,16 @@ What the node does, by itself:
 | A transaction mines | submits it, alone with its proof, to the site's topic at the engine |
 | A site stops being served (closed, not public, taken out of the file) | stops renewing; the advertisement runs out at its expiry |
 | The wallet has no coin | logs the address to pay and mints nothing |
+| The network refuses a transaction (an input was spent some other way) | drops it. Its coin returns to the wallet when the chain shows it unspent; the advertisement it renewed stands again, or, when that one was spent, the next pass mints afresh |
+| The engine does not take a mined advertisement | logs it (`is the site in the engine's BWEB_SITES?`) and offers it again every pass; it is still renewed in its time |
 
 Each transaction is written to `ads.json` in the data directory, with the
 coin it spends, before it is sent. A node stopped at any point finishes at
 its next start: it sends the transaction again, waits for its block, takes
-the change and publishes. While a node that advertises is running it holds
+the change and publishes. One gap remains: a node killed in the instant
+between taking a coin and writing that file leaves the coin out of the
+wallet, unspent on the chain; `bweb fund -txid` with the coin's transaction
+takes it back. While a node that advertises is running it holds
 the wallet, so `bweb address` and `bweb fund` are refused until it stops.
 
 An advertisement costs its miner fee: a first one is about 450 bytes and a

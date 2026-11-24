@@ -211,6 +211,41 @@ func TestRecordNames(t *testing.T) {
 	want(t, get(srv, "GET", "www.example.com", "/"), 200, "home")
 }
 
+// A host that advertises loads: its URL and place are checked as an
+// advertisement carries them, and it needs the engine.
+func TestHostAdvertiseConfig(t *testing.T) {
+	dir := t.TempDir()
+	base := `"data":"` + dir + `","network":"main"`
+	for name, tc := range map[string]struct {
+		engine, host string
+		ok           bool
+	}{
+		"advertises":          {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net","location":"LAX","country":"US","subdivision":"US-CA"`, true},
+		"no subdivision":      {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net:8443","location":"LAX","country":"US"`, true},
+		"no engine":           {``, base + `,"url":"https://node1.example.net","location":"LAX","country":"US"`, false},
+		"a path in the url":   {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net/x","location":"LAX","country":"US"`, false},
+		"no location":         {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net","country":"US"`, false},
+		"another country's":   {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net","location":"LAX","country":"US","subdivision":"CA-ON"`, false},
+		"a place, no url":     {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"location":"LAX"`, false},
+		"advertise unknown":   {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net","location":"LAX","country":"US","advertise":"sometimes"`, false},
+		"term too short":      {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net","location":"LAX","country":"US","term_seconds":60`, false},
+		"renew past the term": {`"engine":{"url":"http://127.0.0.1:8280"},`, base + `,"url":"https://node1.example.net","location":"LAX","country":"US","term_seconds":600,"renew_before_seconds":600`, false},
+	} {
+		p := filepath.Join(t.TempDir(), "bweb.json")
+		body := `{"listen":":8480",` + tc.engine + `"store":{"endpoint":"http://127.0.0.1:9000","access_key":"k","secret":"s"},"host":{` + tc.host + `}}`
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := LoadConfig(p)
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if tc.ok && (c.Host.Advertise != "terms" || c.Host.TermSeconds != 86400 || c.Host.RenewBeforeSeconds != 21600) {
+			t.Fatalf("%s: defaults %+v", name, c.Host)
+		}
+	}
+}
+
 func TestRecordSiteConfig(t *testing.T) {
 	id := strings.Repeat("ab", 32)
 	for name, tc := range map[string]struct {

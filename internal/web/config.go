@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+
 	"github.com/lightwebinc/bcommon/feepolicy"
 	"github.com/lightwebinc/bstore/chaincfg"
 
@@ -136,7 +138,8 @@ func (h *HostConfig) check() error {
 	}
 	// The fields as an advertisement carries them: refused here, not at
 	// the first mint.
-	probe := siterec.Advertisement{Host: append([]byte{2}, make([]byte, 32)...), URL: h.URL, Location: h.Location, Country: h.Country, Subdivision: h.Subdivision, Expiry: 1}
+	_, anyKey := ec.PrivateKeyFromBytes([]byte{2}) // any key but the anyone key
+	probe := siterec.Advertisement{Host: anyKey.Compressed(), URL: h.URL, Location: h.Location, Country: h.Country, Subdivision: h.Subdivision, Expiry: 1}
 	if _, err := probe.Encode(); err != nil {
 		return fmt.Errorf("host: url, location, country or subdivision: %w", err)
 	}

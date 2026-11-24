@@ -44,12 +44,12 @@ type Records struct {
 	// what keeps an ask alive until its context ends, once the ask it
 	// replaces (after, nil for none) has stopped; it closes what it
 	// returns when it has stopped itself.
+	askTTL time.Duration
+	keep   func(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{}
+
 	// served is the sites served now, for Served; publish replaces it.
 	servedMu sync.Mutex
 	served   []string
-
-	askTTL time.Duration
-	keep   func(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{}
 }
 
 // askSettle is how long after a replacing ask the ask is sent once more:
