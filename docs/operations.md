@@ -25,24 +25,48 @@ for a web node, set these:
 | `buckets` | every site's bucket (`bucket`, `owner`, `id`) | the gateway serves only buckets it names |
 | `identities`, `access_keys` | one identity and one key for `bweb` | the bucket owner never names this identity a writer, so the key can read and never write |
 | `keep_fetched` | `true` | an object fetched from a provider is kept, and served from the node's store from the next read on |
+| `read_memory_ms` | `1000` (bstore 0.34.0 and later) | the gateway remembers what a key was proven to name while the bucket's token is unchanged, and asks a host again at most this often. Without it every read asks a host and verifies the answer, which was most of a node's work. A site's new content is served at most this much later |
 | `store_bytes` | what the node can give its store | bounds what is kept |
-| `limits.requests_per_sec`, `limits.burst` | the node's peak reads a second (5,000 and 10,000 in the lab) | every reader shares `bweb`'s one key; past the bound the gateway answers `503 SlowDown` |
+| `limits.requests_per_sec`, `limits.burst` | the node's peak reads a second. bstore's default is 500 | every reader shares `bweb`'s one key; past the bound the gateway answers `503 SlowDown` |
 | `limits.reads` | at least `store.max_reads` in `bweb` plus other clients | reads in flight the gateway takes before shedding |
 | `providers` or `facade` | at least one | the gateway does not yet start as a reader only without one ([roadmap.md](roadmap.md)) |
 
 The gateway remembers request signatures against replay for fifteen minutes,
 `requests_per_sec` x 900 of them per key, so a high request bound costs it
-memory.
+memory: about 60 bytes a request, 1 GB at a steady 19,000 reads a second.
+
+What one node served in a test, to size by. The host has 8 cores (16
+threads) and two 10 Gb/s links; `bweb`, the gateway and its store (in
+memory) share it; one site, objects already held, plain HTTP.
+
+| Object | Connections | Reads a second | Median |
+| --- | --- | --- | --- |
+| 1 KiB | 1 | 3,300 | 0.3 ms |
+| 1 KiB | 64 | 27,700 | 2.2 ms |
+| 1 KiB | 256 | 29,100 | 8.7 ms |
+| 4 KiB page | 64 | 23,600 | 2.6 ms |
+| 64 KiB | 64 | 11,200 (735 MB/s) | 5.5 ms |
+| 1 MiB and larger | 16 | the links: 1,230 MB/s on one, 1,950 MB/s on two |  |
+
+Small objects are bound by the host's CPU, large ones by its links. Eight
+sites, in one bucket or in eight, serve the same total as one. The first
+read of an object the node does not hold fetches it from a provider: 60 to
+70 ms for 16 MiB against 24 ms held. Two rules follow from the test:
+
+- **A bond must hash on ports** (`layer3+4`). Hashed on addresses, every
+  reader behind one address shares one link.
+- **A cache in front lifts the CPU bound** for objects that repeat: the
+  NGINX example answered 157,000 small reads a second with the node nearly
+  idle.
 
 ## 2. bweb
 
-Releases are named `vX.Y.Z`; set `V` to the one you install (no release is
-published yet: build from source until there is).
+Releases are named `vX.Y.Z`; set `V` to the one you install.
 
 ### Binary and systemd
 
 ```bash
-V=0.3.0
+V=0.4.0
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/bweb_${V}_linux_amd64.tar.gz
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
@@ -92,6 +116,16 @@ the `Host` header through unchanged.
 
 A cache in front is safe: every object's `ETag` is its content hash, so a
 revalidation is exact, and a new site version is a new hash.
+
+Both examples were run in front of a node with a certificate for the sites'
+names and checked against the same requests sent straight to `bweb`: the
+certificate, TLS 1.3 and 1.2, HTTP/1.1 and HTTP/2, a site chosen by name,
+the `404` page, `ETag` and `304`, ranges, `HEAD`, a 16 MiB object whole,
+compression, the site's header rules, a refused `POST`, the NGINX cache
+and the redirect to `https`. HTTP/3 was not tested. A front on the node's
+own host shares its CPU: through Caddy the node above served 17,200 small
+answers a second against 29,300 plain, and 990 MB/s against 1,230 for
+1 MiB objects.
 
 Health: `GET /.well-known/bweb/health` answers `200` on any host name. It says
 `bweb` answers, not that its gateway or a site is whole; to check a site, read a

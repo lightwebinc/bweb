@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.4.0 - 2026-11-24
+
 ### Changed
 
 - Advertisements due at one time share a transaction, 64 to a transaction:
@@ -13,6 +15,10 @@ until 1.0, a minor release may change the configuration.
   `ads.json` keeps its form, and a transaction an earlier version left
   unmined is finished as before. Going back to 0.3.0: let a transaction of
   several advertisements mine first; 0.3.0 cannot finish one.
+
+- bstore v0.34.0. Its gateway can remember a key's proof
+  (`read_memory_ms`); the operations guide says how to set it for a web
+  node and what one node then serves.
 
 ### Fixed
 
