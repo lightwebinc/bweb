@@ -33,7 +33,13 @@ func TestTopicAsks(t *testing.T) {
 	_, rec, e, _ := recordServer(t, Site{ID: id})
 	var asks []kept
 	rec.askTTL = 600 * time.Second
-	rec.keep = func(ctx context.Context, a *engineask.Asker) { asks = append(asks, kept{a, ctx}) }
+	rec.keep = func(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{} {
+		if (after == nil) != (len(asks) == 0) {
+			t.Errorf("ask %d: follows a stopped ask: %t", len(asks), after != nil)
+		}
+		asks = append(asks, kept{a, ctx})
+		return make(chan struct{})
+	}
 	ctx := context.Background()
 
 	rec.Poll(ctx)
@@ -139,5 +145,46 @@ func TestTopicAskOnTheWire(t *testing.T) {
 	settings, _ := got["settings"].(map[string]any)
 	if !reflect.DeepEqual(settings["OVERLAY_TOPICS"], []any{"tm_bweb_" + id}) || !reflect.DeepEqual(settings["BWEB_SITES"], []any{id}) || len(settings) != 2 {
 		t.Fatalf("%v", settings)
+	}
+}
+
+// A replacing ask waits for the ask it replaces to stop, then asks twice:
+// at once, and again after askSettle, so a late ask of the replaced one
+// cannot leave the old settings in force.
+func TestReplacingAskSettles(t *testing.T) {
+	var mu sync.Mutex
+	var times []time.Time
+	eng := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		times = append(times, time.Now())
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer eng.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	old := make(chan struct{})
+	a := &engineask.Asker{URL: eng.URL, ID: "bweb-x", TTL: time.Hour, Settings: map[string][]string{"OVERLAY_TOPICS": {"tm_bweb_x"}}}
+	done := keepAsking(ctx, a, old)
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	n := len(times)
+	mu.Unlock()
+	if n != 0 {
+		t.Fatal("asked before the replaced ask stopped")
+	}
+	close(old)
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	n = len(times)
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d asks at once, want 1 (the second waits askSettle)", n)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("did not stop")
 	}
 }

@@ -102,7 +102,7 @@ header rules, so the node's file names only the site:
 | `engine.url` | yes | | the node's own overlay engine, with bweb's module mounted and the site in `BWEB_SITES` |
 | `engine.refresh_ms` | no | `2000` | how often each record is read again: how soon a new token's settings are served. At least 100 |
 | `engine.ask_topics` | no | `false` | ask the engine to carry each such site's topics ([below](#asking-the-engine-for-topics)) |
-| `engine.ask_ttl_seconds` | no | `600` | an ask's lifetime; asked again at half of it. At least 10, and no more than the engine allows |
+| `engine.ask_ttl_seconds` | no | `600` | an ask's lifetime; asked again at half of it. From 10 to 604800, and no more than the engine allows |
 | `id` | yes | | the site id, 64 lower-case hex digits. It is also what `site:` entries in the deny list name |
 | `hosts` | no | the record's | the names this node binds to the site. Given, they replace the names the record claims |
 
@@ -133,6 +133,7 @@ its lifetime.
 | --- | --- |
 | At start | the site's topic, `tm_bweb_<site id>`, so the site's record can arrive |
 | Once a record names the bucket | also the bucket's two topics and the bucket itself (`BSTORE_BUCKETS`, `BSTORE_SERVED`), so its content arrives |
+| The ask changes | the new one replaces the old under the same name, and is sent once more 12 s later, so a late copy of the old one cannot stand |
 | The site has no token for a while | unchanged: the bucket is kept |
 | `bweb` stops | nothing is withdrawn: a restart asks again within the lifetime, and a site taken out of the file lapses after it |
 

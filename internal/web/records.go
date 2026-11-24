@@ -41,9 +41,39 @@ type Records struct {
 	ask     func(ctx context.Context, site string) ([]lookup.Output, error)
 	logf    func(string, ...any)
 	// askTTL is the lifetime of a topic ask, or 0 not to ask. keep starts
-	// what keeps an ask alive until its context ends.
+	// what keeps an ask alive until its context ends, once the ask it
+	// replaces (after, nil for none) has stopped; it closes what it
+	// returns when it has stopped itself.
 	askTTL time.Duration
-	keep   func(ctx context.Context, a *engineask.Asker)
+	keep   func(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{}
+}
+
+// askSettle is how long after a replacing ask the ask is sent once more:
+// past the 10 s an ask of the replaced one, already on its way when it was
+// stopped, could still take to reach the engine and put the old settings
+// back.
+const askSettle = 12 * time.Second
+
+// keepAsking is keep for a running server.
+func keepAsking(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if after != nil {
+			<-after
+			if a.Ask(ctx) == nil {
+				t := time.NewTimer(askSettle)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
+			}
+		}
+		a.Run(ctx)
+	}()
+	return done
 }
 
 // watched is one site read from its record.
@@ -57,9 +87,10 @@ type watched struct {
 	// "<name>:<owner>:<id>", or "" before a record is read. It outlives a
 	// closed site, so the bucket's topics are not dropped and asked for
 	// again when a token is late.
-	bucket string
-	asked  string             // the ask in force, as its settings
-	stop   context.CancelFunc // ends that ask's refreshes
+	bucket  string
+	asked   string             // the ask in force, as its settings
+	stop    context.CancelFunc // ends that ask's refreshes
+	stopped <-chan struct{}    // closed when they have ended
 }
 
 // NewRecords watches the record sites of c for srv. It returns nil when c
@@ -81,7 +112,7 @@ func NewRecords(c *Config, srv *Server) *Records {
 	r.ask = r.lookup
 	if c.Engine.AskTopics {
 		r.askTTL = time.Duration(c.Engine.AskTTLSeconds) * time.Second
-		r.keep = func(ctx context.Context, a *engineask.Asker) { go a.Run(ctx) }
+		r.keep = keepAsking
 	}
 	return r
 }
@@ -111,7 +142,7 @@ func (r *Records) askFor(ctx context.Context, w *watched) {
 	}
 	actx, stop := context.WithCancel(ctx)
 	w.asked, w.stop = key, stop
-	r.keep(actx, &engineask.Asker{URL: r.engine, ID: "bweb-" + w.hex, TTL: r.askTTL, Settings: settings, Logf: r.logf})
+	w.stopped = r.keep(actx, &engineask.Asker{URL: r.engine, ID: "bweb-" + w.hex, TTL: r.askTTL, Settings: settings, Logf: r.logf}, w.stopped)
 }
 
 // Sites are the ids of the sites read from their records, in hex.

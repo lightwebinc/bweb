@@ -196,8 +196,8 @@ func (c *Config) checkRecordSite(s *Site) error {
 	if c.Engine.AskTTLSeconds == 0 {
 		c.Engine.AskTTLSeconds = 600
 	}
-	if c.Engine.AskTTLSeconds < 10 {
-		return errors.New("engine: ask_ttl_seconds is at least 10")
+	if c.Engine.AskTTLSeconds < 10 || c.Engine.AskTTLSeconds > 7*24*3600 {
+		return errors.New("engine: ask_ttl_seconds is from 10 to 604800 (a week)")
 	}
 	return nil
 }
