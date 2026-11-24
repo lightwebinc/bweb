@@ -18,6 +18,16 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && hostCommands[os.Args[1]] {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := hostCmd(ctx, os.Args[1:], os.Stdout); err != nil {
+			stop()
+			log.Fatalf("bweb: %v", err)
+		}
+		return
+	}
+	flag.Usage = func() { println(hostUsage) }
 	cfgPath := flag.String("config", "bweb.json", "the configuration file")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()

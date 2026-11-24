@@ -16,6 +16,10 @@ until 1.0, a minor release may change the configuration.
   record site's topics, the site's own first and its bucket's two once the
   record names the bucket, through bcommon's `engineask`.
 
+- The host's wallet: a `host` block (the data directory and bstore's chain
+  keys) and the commands `bweb init`, `bweb address` and `bweb fund`. The
+  wallet pays for the serving advertisements a later release mints.
+
 ### Changed
 
 - bcommon v0.39.0.

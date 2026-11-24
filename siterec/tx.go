@@ -25,6 +25,9 @@ const (
 	KeyHosting   = "hosting"
 	KeyServe     = "serve"
 	KeyOutcome   = "outcome"
+	// KeyFund derives a host's fund key, counterparty self: where the coin
+	// that pays for its advertisements is sent.
+	KeyFund = "fund"
 
 	// TopicPrefix and the site id in lower-case hex name a site's topic.
 	TopicPrefix   = "tm_bweb_"

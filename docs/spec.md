@@ -155,6 +155,7 @@ Everything here is bcommon's and bstore's machinery, with bweb's own values.
 | Hosting output lock | key id `hosting` |
 | Serving advertisement lock and field signature | key id `serve` |
 | Outcome carrier record output and field signature; the trees that fund outcomes | key id `outcome` |
+| A host's own coin, which pays for its advertisements (counterparty self, unlike the rows above) | key id `fund` |
 | Site token tag | `62 77 01` (`"bw"` `0x01`) |
 | Funding-output tag | `62 77 02` |
 | Hosting-output tag | `62 77 03` |

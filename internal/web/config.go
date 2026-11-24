@@ -11,6 +11,9 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/lightwebinc/bcommon/feepolicy"
+	"github.com/lightwebinc/bstore/chaincfg"
 )
 
 // Config is the server's configuration file.
@@ -26,11 +29,70 @@ type Config struct {
 	// Engine names the node's own overlay engine, where a site's record is
 	// read from. Required when a site names no bucket.
 	Engine EngineConfig `json:"engine,omitzero"`
+	// Host is the node's own wallet and its view of the chain, for what a
+	// host publishes itself: its serving advertisements. Optional; a node
+	// without it serves and advertises nothing.
+	Host HostConfig `json:"host,omitzero"`
 	// Sites are the sites served. A site that names a bucket takes its
 	// settings from this file. A site that names none is read from its
 	// record (docs/spec.md section 2): its id is the site id, 64 lower-case
 	// hex digits, and everything but hosts comes from the record.
 	Sites []Site `json:"sites"`
+}
+
+// HostConfig is a host's wallet and chain settings. The chain keys are
+// bstore's (bstore docs/provider.md, chaincfg): the same keys mean the
+// same thing.
+type HostConfig struct {
+	// Data is the directory that holds the wallet (bweb init) and the
+	// host's state. Mode 0700; it holds a private key.
+	Data string `json:"data,omitempty"`
+	// Network is main, test or regtest.
+	Network string `json:"network,omitempty"`
+	// Chain is the chain view (woc:main, woc:test, asset:URL); empty is
+	// woc:<network>. Settle is the settlement leg (arcade:URL, arc:URL,
+	// rpc:URL); empty is the network's public arcade. Headers is the
+	// header source; empty is woc:<network>. A regtest chain names all
+	// three.
+	Chain   string `json:"chain,omitempty"`
+	Settle  string `json:"settle,omitempty"`
+	Headers string `json:"headers,omitempty"`
+	// ArcadeKey is the bearer token of an arcade or ARC leg; RPCUser and
+	// RPCPassFile authenticate an rpc: leg.
+	ArcadeKey   string `json:"arcade_key,omitempty"`
+	RPCUser     string `json:"rpc_user,omitempty"`
+	RPCPassFile string `json:"rpc_pass_file,omitempty"`
+	// Fee is the miner fee policy, bstore's fee block; absent is 100
+	// satoshis per 1,000 bytes.
+	Fee *feepolicy.Config `json:"fee,omitempty"`
+
+	rpcPass string
+}
+
+// Spec is the chain settings as bstore's chaincfg reads them.
+func (h HostConfig) Spec() chaincfg.Spec {
+	return chaincfg.Spec{Network: h.Network, Chain: h.Chain, Settle: h.Settle, Headers: h.Headers,
+		ArcadeKey: h.ArcadeKey, RPCUser: h.RPCUser, RPCPass: h.rpcPass, RPCID: "bweb", Fee: h.Fee}
+}
+
+func (h *HostConfig) check() error {
+	if h.Data == "" {
+		if h.Network != "" || h.Chain != "" || h.Settle != "" || h.Headers != "" {
+			return errors.New("host: data is required with the chain settings")
+		}
+		return nil
+	}
+	if h.RPCPassFile != "" {
+		b, err := os.ReadFile(h.RPCPassFile)
+		if err != nil {
+			return fmt.Errorf("host: %w", err)
+		}
+		h.rpcPass = strings.TrimSpace(string(b))
+	}
+	if err := h.Spec().Check(); err != nil {
+		return fmt.Errorf("host: %w", err)
+	}
+	return nil
 }
 
 // EngineConfig names the overlay engine on the same host.
@@ -131,6 +193,9 @@ func (c *Config) check() error {
 	}
 	if c.Store.MaxReads < 0 || c.Store.ReadWaitMS < 0 {
 		return errors.New("store: max_reads and read_wait_ms are not negative")
+	}
+	if err := c.Host.check(); err != nil {
+		return err
 	}
 	seen := map[string]string{}
 	ids := map[string]bool{}

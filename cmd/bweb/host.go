@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/lightwebinc/bstore/chaincfg"
+
+	"github.com/lightwebinc/bweb/internal/host"
+	"github.com/lightwebinc/bweb/internal/web"
+)
+
+const hostUsage = `bweb -config FILE                 serve
+bweb init -data DIR               create the host's wallet; prints its identity key
+bweb address -config FILE         the identity key, the fund address and the balance
+bweb fund -config FILE -txid ID   take a mined payment to the fund address into the wallet
+bweb fund -config FILE -beef FILE take a payment handed over as BEEF ("-" reads standard input)
+bweb fund -config FILE -blocks N  mine N blocks to the fund address (a regtest chain you run)`
+
+// hostCommands are the commands about the host's wallet.
+var hostCommands = map[string]bool{"init": true, "address": true, "fund": true}
+
+// hostCmd runs one of hostCommands.
+func hostCmd(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	data := fs.String("data", "", "the host's data directory (init)")
+	cfgPath := fs.String("config", "", "the configuration file")
+	txid := fs.String("txid", "", "a mined payment to the fund address")
+	beef := fs.String("beef", "", `a payment as BEEF, a file or "-"`)
+	blocks := fs.Int("blocks", 0, "blocks to mine to the fund address (regtest)")
+	refuse := fs.Bool("refuse-unmined", false, "refuse a BEEF payment that has not mined")
+	if err := fs.Parse(args[1:]); err != nil {
+		return fmt.Errorf("%w\n%s", err, hostUsage)
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q\n%s", fs.Arg(0), hostUsage)
+	}
+	if args[0] == "init" {
+		id, err := host.Init(*data)
+		if err != nil {
+			return fmt.Errorf("init: %w", err)
+		}
+		fmt.Fprintln(out, "identity", id)
+		return nil
+	}
+	if *cfgPath == "" {
+		return fmt.Errorf("%s needs -config\n%s", args[0], hostUsage)
+	}
+	cfg, err := web.LoadConfig(*cfgPath)
+	if err != nil {
+		return err
+	}
+	h, err := host.Open(cfg.Host)
+	if err != nil {
+		return err
+	}
+	balance := func() {
+		n, sats := h.Balance()
+		fmt.Fprintf(out, "wallet %d output(s), %d satoshis\n", n, sats)
+	}
+	if args[0] == "address" {
+		addr, err := h.Address()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "identity", h.Identity())
+		fmt.Fprintln(out, "fund address", addr)
+		balance()
+		return nil
+	}
+	set := 0
+	for _, on := range []bool{*txid != "", *beef != "", *blocks != 0} {
+		if on {
+			set++
+		}
+	}
+	if set != 1 {
+		return errors.New("fund needs one of -txid, -beef and -blocks\n" + hostUsage)
+	}
+	if *blocks != 0 {
+		n, err := h.FundCoinbase(ctx, *blocks)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%d coinbase output(s) taken\n", n)
+		balance()
+		return nil
+	}
+	var res chaincfg.Funded
+	if *txid != "" {
+		res, err = h.FundTxid(ctx, *txid)
+	} else {
+		var raw []byte
+		if raw, err = chaincfg.ReadBEEF(*beef, os.Stdin); err == nil {
+			res, err = h.FundBEEF(ctx, raw, *refuse)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	mined := fmt.Sprintf("mined at height %d", res.Height)
+	if !res.Mined {
+		mined = "not mined yet (held until it mines)"
+	}
+	fmt.Fprintf(out, "%s %s: %d output(s) to the fund address, %d taken (%d satoshis), %d already held, %d spent\n",
+		res.Txid, mined, res.Paying, res.Added, res.Satoshis, res.Held, res.Spent)
+	balance()
+	return nil
+}
