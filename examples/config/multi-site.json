@@ -1,0 +1,42 @@
+{
+  "listen": "127.0.0.1:8480",
+  "store": {
+    "endpoint": "http://127.0.0.1:9000",
+    "region": "us-east-1",
+    "access_key": "WEBNODEREADKEY01",
+    "secret_file": "/etc/bweb/secret",
+    "max_reads": 48,
+    "read_wait_ms": 1500
+  },
+  "deny_file": "/etc/bweb/deny.txt",
+  "sites": [
+    {
+      "id": "docs_kqjfmxqhtp",
+      "hosts": ["docs.example.com"],
+      "bucket": "docs-kqjfmxqhtp",
+      "error": "404.html",
+      "public": true,
+      "headers": [
+        {"prefix": "/assets/", "set": {"Cache-Control": "public, max-age=31536000, immutable"}},
+        {"suffix": ".html", "set": {"Cache-Control": "no-cache"}}
+      ]
+    },
+    {
+      "id": "blog_wqzmtrvnpa",
+      "hosts": ["blog.example.org", "www.blog.example.org"],
+      "bucket": "blog-wqzmtrvnpa",
+      "index": "index.html",
+      "error": "not-found/index.html",
+      "public": true,
+      "headers": [
+        {"suffix": ".xml", "set": {"Cache-Control": "public, max-age=300"}}
+      ]
+    },
+    {
+      "id": "launch_hgdslxuepo",
+      "hosts": ["launch.example.net"],
+      "bucket": "launch-hgdslxuepo",
+      "public": false
+    }
+  ]
+}

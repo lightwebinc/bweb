@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Served by bweb</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header><img src="/assets/logo.svg" alt="" width="40" height="40"><span>Example site</span></header>
+<main>
+<h1>This page was verified before you got it</h1>
+<p>It is kept in a bstore bucket. The web node that answered read it from its
+own copy, checked it against the bucket's token chain and its content hash,
+and only then sent it. Its <code>ETag</code> is that hash.</p>
+<p>Any node that holds this bucket can serve this page. <a href="/about/">About this site</a>.</p>
+</main>
+</body>
+</html>

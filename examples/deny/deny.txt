@@ -1,0 +1,12 @@
+# bweb deny list: what this node refuses to serve, with 451.
+# One entry a line; blank lines and lines starting with # are skipped.
+# Re-read when the file changes. Keep a reason beside each entry.
+
+# A whole site, by its id.
+# site:spam_qzkxwlrmbn
+
+# One object wherever it appears, by its content hash (its ETag, no quotes).
+# sha256:87610e722b958af4eaf2c697a4b2088ec51c6a52e9b626852410ea1492e8b255
+
+# One object by its closure root (the gateway's x-amz-meta-bstore-root).
+# root:9d604863112b0e4a6c1f5d8b2e7a3c9f0b4d6e8a1c3f5b7d9e0a2c4f6b8d0e1a

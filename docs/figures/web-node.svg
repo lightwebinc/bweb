@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', system-ui, -apple-system, sans-serif">
+  <title id="t">bweb on a web node</title>
+  <desc id="d">A publisher writes a site once. The multicast plane carries it to every web node that asked for it. Inside each node a bstore gateway verifies and keeps the bytes and the bweb server answers readers through the operator's own front server.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#5b6478"/>
+    </marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#2f6fde"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #c9cfdc; stroke-width: 1.5; }
+      .node { fill: #f3f6fc; stroke: #2f6fde; stroke-width: 1.5; }
+      .key { fill: #2f6fde; }
+      .h { font-size: 15px; font-weight: 650; fill: #1d2433; }
+      .s { font-size: 12.5px; fill: #5b6478; }
+      .w { font-size: 13px; font-weight: 650; fill: #ffffff; }
+      .lab { font-size: 12px; fill: #5b6478; }
+      .line { stroke: #5b6478; stroke-width: 1.6; fill: none; }
+      .plane { stroke: #2f6fde; stroke-width: 2.4; fill: none; }
+    </style>
+  </defs>
+  <rect width="960" height="400" fill="#fbfbfd"/>
+
+  <!-- publisher -->
+  <rect class="box" x="24" y="150" width="150" height="86" rx="12"/>
+  <text class="h" x="40" y="180">Publisher</text>
+  <text class="s" x="40" y="200">AWS CLI or</text>
+  <text class="s" x="40" y="217">any S3 tool</text>
+
+  <!-- writing gateway -->
+  <rect class="box" x="214" y="150" width="160" height="86" rx="12"/>
+  <text class="h" x="230" y="180">Writing gateway</text>
+  <text class="s" x="230" y="200">bstore s3d: puts,</text>
+  <text class="s" x="230" y="217">the owner anchors</text>
+  <path class="line" d="M174 193H210" marker-end="url(#a)"/>
+
+  <!-- plane -->
+  <path class="plane" d="M374 193H420V107H468" marker-end="url(#b)"/>
+  <path class="plane" d="M420 193V303H468" marker-end="url(#b)"/>
+  <text class="lab" x="436" y="190">once, over the multicast plane,</text>
+  <text class="lab" x="436" y="206">to every node that asked for the site</text>
+
+  <!-- node A -->
+  <rect class="node" x="472" y="40" width="300" height="112" rx="14"/>
+  <text class="h" x="488" y="64">Web node</text>
+  <rect class="box" x="488" y="76" width="136" height="62" rx="9"/>
+  <text class="h" x="500" y="100" font-size="12.5">bstore gateway</text>
+  <text class="s" x="500" y="118">verifies, keeps</text>
+  <rect class="key" x="640" y="76" width="116" height="62" rx="9"/>
+  <text class="w" x="676" y="104">bweb</text>
+  <text class="w" x="654" y="122" font-weight="500" font-size="12">GET, HEAD, 451</text>
+  <path class="line" d="M624 107H636" marker-end="url(#a)"/>
+
+  <!-- node B -->
+  <rect class="node" x="472" y="236" width="300" height="112" rx="14"/>
+  <text class="h" x="488" y="260">Web node</text>
+  <rect class="box" x="488" y="272" width="136" height="62" rx="9"/>
+  <text class="h" x="500" y="296" font-size="12.5">bstore gateway</text>
+  <text class="s" x="500" y="314">verifies, keeps</text>
+  <rect class="key" x="640" y="272" width="116" height="62" rx="9"/>
+  <text class="w" x="676" y="300">bweb</text>
+  <text class="w" x="654" y="318" font-weight="500" font-size="12">GET, HEAD, 451</text>
+  <path class="line" d="M624 303H636" marker-end="url(#a)"/>
+
+  <!-- fronts and readers -->
+  <rect class="box" x="800" y="76" width="70" height="62" rx="9"/>
+  <text class="h" x="812" y="103" font-size="13">Front</text>
+  <text class="s" x="812" y="121">TLS</text>
+  <rect class="box" x="800" y="272" width="70" height="62" rx="9"/>
+  <text class="h" x="812" y="299" font-size="13">Front</text>
+  <text class="s" x="812" y="317">TLS</text>
+  <path class="line" d="M756 107H796" marker-end="url(#a)"/>
+  <path class="line" d="M756 303H796" marker-end="url(#a)"/>
+  <circle cx="916" cy="193" r="34" class="box"/>
+  <text class="h" x="916" y="198" font-size="13" text-anchor="middle">Readers</text>
+  <path class="line" d="M870 107C898 107 906 140 910 157" marker-end="url(#a)"/>
+  <path class="line" d="M870 303C898 303 906 246 910 229" marker-end="url(#a)"/>
+
+  <text class="lab" x="24" y="384">Each node holds every byte to its hash before serving it. Any number of nodes serve the same site; none needs the publisher's permission.</text>
+</svg>
