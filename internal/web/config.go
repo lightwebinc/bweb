@@ -40,6 +40,14 @@ type EngineConfig struct {
 	// RefreshMS is how often each site's record is read again (default
 	// 2000): how soon a new token's settings are served.
 	RefreshMS int `json:"refresh_ms,omitempty"`
+	// AskTopics has the server ask the engine to carry each record site's
+	// topics (POST /admin/topics, engines with topics on demand): the
+	// site's own topic and, once its record names the bucket, the bucket's
+	// two. Off, the engine's own settings must name them.
+	AskTopics bool `json:"ask_topics,omitempty"`
+	// AskTTLSeconds is an ask's lifetime (default 600); it is asked again
+	// at half of it. An engine refuses one above its own bound.
+	AskTTLSeconds int `json:"ask_ttl_seconds,omitempty"`
 }
 
 // StoreConfig names an S3 endpoint: the node's bstore gateway.
@@ -184,6 +192,12 @@ func (c *Config) checkRecordSite(s *Site) error {
 	}
 	if c.Engine.RefreshMS < 100 {
 		return errors.New("engine: refresh_ms is at least 100")
+	}
+	if c.Engine.AskTTLSeconds == 0 {
+		c.Engine.AskTTLSeconds = 600
+	}
+	if c.Engine.AskTTLSeconds < 10 || c.Engine.AskTTLSeconds > 7*24*3600 {
+		return errors.New("engine: ask_ttl_seconds is from 10 to 604800 (a week)")
 	}
 	return nil
 }

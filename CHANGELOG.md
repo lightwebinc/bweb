@@ -12,6 +12,13 @@ until 1.0, a minor release may change the configuration.
   public flag and header rules from the site's latest token, asked of the
   node's own engine (`engine.url`) every `engine.refresh_ms`. A new token is
   served with no restart ([docs/configuration.md](docs/configuration.md)).
+- `engine.ask_topics`: the server asks the engine on its host to carry each
+  record site's topics, the site's own first and its bucket's two once the
+  record names the bucket, through bcommon's `engineask`.
+
+### Changed
+
+- bcommon v0.39.0.
 
 ## 0.2.0 - 2026-11-24
 

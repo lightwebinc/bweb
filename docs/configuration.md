@@ -101,6 +101,8 @@ header rules, so the node's file names only the site:
 | --- | --- | --- | --- |
 | `engine.url` | yes | | the node's own overlay engine, with bweb's module mounted and the site in `BWEB_SITES` |
 | `engine.refresh_ms` | no | `2000` | how often each record is read again: how soon a new token's settings are served. At least 100 |
+| `engine.ask_topics` | no | `false` | ask the engine to carry each such site's topics ([below](#asking-the-engine-for-topics)) |
+| `engine.ask_ttl_seconds` | no | `600` | an ask's lifetime; asked again at half of it. From 10 to 604800, and no more than the engine allows |
 | `id` | yes | | the site id, 64 lower-case hex digits. It is also what `site:` entries in the deny list name |
 | `hosts` | no | the record's | the names this node binds to the site. Given, they replace the names the record claims |
 
@@ -120,6 +122,33 @@ node's own, asked over loopback. `bweb` checks that a token is the site's (its
 id, its owner's lock and signature) and does not check its proof again. The
 node's gateway must serve the record's bucket under its S3 name with the
 owner and bucket id the record names; `bweb` cannot check that through S3.
+
+### Asking the engine for topics
+
+An engine carries only the topics it is told to. With `engine.ask_topics`,
+`bweb` tells it: one ask a site, named `bweb-<site id>`, kept alive at half
+its lifetime.
+
+| When | The ask carries |
+| --- | --- |
+| At start | the site's topic, `tm_bweb_<site id>`, so the site's record can arrive |
+| Once a record names the bucket | also the bucket's two topics and the bucket itself (`BSTORE_BUCKETS`, `BSTORE_SERVED`), so its content arrives |
+| The ask changes | the new one replaces the old under the same name, and is sent once more 12 s later, so a late copy of the old one cannot stand |
+| The site has no token for a while | unchanged: the bucket is kept |
+| `bweb` stops | nothing is withdrawn: a restart asks again within the lifetime, and a site taken out of the file lapses after it |
+
+What it needs:
+
+- The engine on the same host as `bweb`: the engine takes asks from
+  loopback only.
+- An engine with topics on demand (overlay-engine v0.19.0 or later) whose
+  `OVERLAY_TOPICS_DYNAMIC_KEYS` lists `OVERLAY_TOPICS`, `BWEB_SITES`,
+  `BSTORE_BUCKETS` and `BSTORE_SERVED`, with room for one ask a site.
+
+An engine that refuses an ask is logged at every try (`ENGINE REFUSED`);
+nothing it asked for is carried until the engine's settings allow it. Without
+`ask_topics`, name the site in the engine's own `BWEB_SITES` and its topics in
+`OVERLAY_TOPICS`.
 
 ### Header rules
 

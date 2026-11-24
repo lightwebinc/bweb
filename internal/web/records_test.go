@@ -226,6 +226,8 @@ func TestRecordSiteConfig(t *testing.T) {
 		"settings in file":  {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"` + id + `","index":"home.html"}`, false},
 		"empty hosts":       {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"` + id + `","hosts":[]}`, false},
 		"named twice":       {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"` + id + `"},{"id":"` + id + `"}`, false},
+		"ask ttl too short": {`"engine":{"url":"http://127.0.0.1:8280","ask_topics":true,"ask_ttl_seconds":5},`, `{"id":"` + id + `"}`, false},
+		"ask ttl too long":  {`"engine":{"url":"http://127.0.0.1:8280","ask_ttl_seconds":700000},`, `{"id":"` + id + `"}`, false},
 		"refresh too short": {`"engine":{"url":"http://127.0.0.1:8280","refresh_ms":10},`, `{"id":"` + id + `"}`, false},
 	} {
 		p := filepath.Join(t.TempDir(), "bweb.json")
