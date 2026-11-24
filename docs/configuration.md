@@ -52,6 +52,7 @@ More in [examples/config](../examples/config).
 | `sites` | no | none | the sites served. A server with none answers only its health path |
 | `engine` | with a site read from its record | | the node's own overlay engine ([below](#sites-read-from-their-records)) |
 | `host` | no | none | the node's wallet and its view of the chain ([below](#the-hosts-wallet)) |
+| `publisher` | no | none | a site owner's wallet and engines, for `bweb site` ([below](#publishing-a-site)) |
 
 ## Store
 
@@ -210,6 +211,8 @@ bweb fund -config /etc/bweb/bweb.json -beef pay.beef  # or a payment a wallet ha
 bweb help | bweb version
 ```
 
+`address` and `fund` take `-publisher` for [the publisher's wallet](#publishing-a-site).
+
 | Command | What it does |
 | --- | --- |
 | `init` | creates the wallet under `-data`; refuses a directory that holds one |
@@ -273,6 +276,67 @@ the wallet, so `bweb address` and `bweb fund` are refused until it stops.
 An advertisement costs its miner fee: a first one is about 450 bytes and a
 renewal about 560, each 100 satoshis at the default policy (its floor). At a
 day's term a site costs a node about 100 satoshis a day.
+
+## Publishing a site
+
+A site's owner makes the site with `bweb site`: a record, signed by the
+bucket owner's key, that says which bucket the site reads, the names it
+answers to and how it is served ([spec.md](spec.md) section 2). Nodes that
+serve the site read that record; the owner changes the site everywhere by
+minting the record's next token.
+
+```json
+"publisher": {
+  "data": "/var/lib/bweb-publisher",
+  "identity_file": "/home/alice/.bstore/wallet/identity.json",
+  "network": "main",
+  "engines": ["https://overlay-1.example.net", "https://overlay-2.example.net"]
+}
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `publisher.data` | yes | | where the publisher's coin and its sites' chains are kept. Mode `0700`. Back it up: it holds each site's chain |
+| `publisher.identity_file` | no | the identity `bweb init` made under `data` | the bucket owner's identity file. A site's key is its bucket owner's key, so name the identity that owns the bucket. The file is read, never written; the owner's bstore wallet is not touched |
+| `publisher.engines` | yes | | the overlay engines the site's tokens are submitted to |
+| `publisher.network`, `chain`, `settle`, `headers`, `arcade_key`, `rpc_user`, `rpc_pass_file`, `fee` | as for `host` | | the chain settings, as [the host's](#the-hosts-wallet) |
+
+```bash
+bweb address -publisher -config bweb.json            # the address to pay
+bweb fund -publisher -config bweb.json -txid <txid>  # take the payment
+bweb site mint -config bweb.json -bucket docs_kqjfmxqhtp -bucket-id <hex> \
+     -hosts docs.example.com,www.docs.example.com -error 404.html -headers rules.json
+bweb site update -config bweb.json -site <id> -index start.html
+bweb site publish -config bweb.json
+bweb site show -config bweb.json -site <id>
+```
+
+| Command | What it does |
+| --- | --- |
+| `site mint` | prints the site's id, then mints two transactions: an output of the owner's site chain key, and the first token, which spends it. The id is fixed by that output and the owner's key |
+| `site update` | mints the site's next token. A setting not given keeps its value |
+| `site publish` | finishes what a stopped command left, and sends the latest token to every engine that has not taken it |
+| `site show` | the sites held; with `-site`, one site's settings, tokens and the engines that hold its latest |
+
+Settings: `-hosts`, `-index` (default `index.html`), `-error`, `-public`
+(default true; `-public=false` takes the site down on every node), and
+`-headers FILE`, a JSON list of [header rules](#header-rules).
+
+Order of work for a new site:
+
+1. Mint it. The id is printed at once; the command then waits for two blocks.
+2. Give the id to the nodes that will serve it (`sites: [{"id": "..."}]`).
+   An engine takes a site's token only once it carries the site's topic,
+   which a node's `engine.ask_topics` asks for.
+3. Run `bweb site publish`. Each node serves the site within its
+   `engine.refresh_ms`.
+
+A mint costs about 200 satoshis: two miner fees and the token's own satoshi.
+The chain output holds 1,000 satoshis while the mint runs, and about 900 of
+them return as change. An update costs one fee.
+Every transaction is written to `sites.json` in the data directory, with the
+coin it spends, before it is sent; a command stopped at any point is
+finished by running it or `site publish` again.
 
 ## The deny list
 

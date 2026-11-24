@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- | --- |
 | 0 | A site served from a bstore bucket by a stock S3 web proxy: the path proven with nothing new | done |
 | 1 | The `bweb` server: sites by `Host`, index and error documents, header rules, the deny list | done, in the lab on three nodes |
-| 2 | The site record: a site's settings (names, index, error document, header rules) in a record signed by the bucket owner's key, on the site's own topic (`tm_bweb_<site id>`), read by every node instead of its configuration file | done: records, the overlay module ([spec.md](spec.md)), and the server reads a site's settings from its record |
+| 2 | The site record: a site's settings (names, index, error document, header rules) in a record signed by the bucket owner's key, on the site's own topic (`tm_bweb_<site id>`), read by every node instead of its configuration file | done: records, the overlay module ([spec.md](spec.md)), the server reads a site's settings from its record, and `bweb site` mints and updates it |
 | 3 | The serving advertisement: a node announces which sites it serves, at which addresses | done: a node mints, renews and publishes its advertisements ([configuration.md](configuration.md)) |
 | 4 | The hosting race: a publisher's bounty for serving, paid to nodes that pass blind audits made of ordinary reads | the terms and outcome records and their admission built; the race client is not |
 | 5 | Abuse reporting and action over multicast channels, with the on-chain trail as evidence | designed |
