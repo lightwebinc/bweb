@@ -39,11 +39,11 @@ sequenceDiagram
   participant P as Providers
   R->>F: GET https://www.example.com/docs/
   F->>B: GET /docs/ (Host: www.example.com)
-  B->>B: site by Host; deny list (site); key docs/index.html
+  B->>B: site by Host, deny list (site), key docs/index.html
   B->>G: S3 GetObject site-bucket/docs/index.html
   G->>H: the bucket's latest token, the key's entry
   H-->>G: token, proof into its map, entry
-  G->>G: token chain verified; entry proven; writer named by the owner
+  G->>G: token chain verified, entry proven, writer named by the owner
   alt bytes held locally
     G->>G: read from the node's own store
   else not held
@@ -53,7 +53,7 @@ sequenceDiagram
   end
   G->>G: every blob held to its hash
   G-->>B: 200, ETag = content SHA-256
-  B->>B: deny list (root, sha256); header rules
+  B->>B: deny list (root, sha256), header rules
   B-->>F: 200
   F-->>R: 200
 ```
@@ -92,7 +92,7 @@ sequenceDiagram
   W->>N: entry, pieces (once)
   N->>H: entry
   N->>V: pieces, entry
-  V->>V: closure verified; advertisement minted
+  V->>V: closure verified, advertisement minted
   V->>H: advertisement
   O->>H: anchor: a token naming every change
   Note over H,V: the new version is served once the token is mined
@@ -125,7 +125,7 @@ Measured on the lab network: [performance.md](performance.md).
 | Question | Answer |
 | --- | --- |
 | Who decides what a site contains | the bucket's owner: only entries a token anchors are served, and only writers the owner names |
-| Who may set a site's behavior | the bucket owner: a site's key is the bucket owner's key (a site record on bweb's own topic is the next step; today each node's configuration stands in for it) |
+| Who may set a site's behavior | the bucket owner: a site's key is the bucket owner's key (the site record, on the site's own topic, is specified and admitted by the overlay module; until the server reads it, each node's configuration stands in for it) |
 | Who decides what a node serves | its operator: which sites it configures, and its deny list |
 | What a reader must trust | nothing on the node: every byte is held to a hash the owner's token commits to |
 | Whether the publisher is anonymous | no: pseudonymous, as any Bitcoin key. Every version is a mined transaction under the owner's key |
@@ -135,7 +135,9 @@ Measured on the lab network: [performance.md](performance.md).
 - Static sites. `GET` and `HEAD` only; no server-side code.
 - Reads are free. A paid site keeps its private content behind its own
   traditional paywall, on its own origin.
-- A node's sites come from its configuration file. The site record, its own
-  topic and the hosting race are designed and not built.
+- A node's sites come from its configuration file. The records (site, hosting
+  terms, serving advertisement, outcome) and the overlay module that admits
+  them are built ([spec.md](spec.md)); the server reading them, advertising
+  and the hosting race are next.
 - Names are ordinary DNS records an operator sets. Certified addresses and a
   dynamic DNS path come later.

@@ -93,6 +93,7 @@ bin/bweb -config /etc/bweb/bweb.json
 | [Configuration](docs/configuration.md) | every setting, with defaults and examples |
 | [HTTP behavior](docs/server.md) | what a reader gets for each request |
 | [Operations](docs/operations.md) | deployment, the front server, sizing, the deny list, troubleshooting |
+| [Records](docs/spec.md) | the site, hosting terms, serving advertisement and outcome records, and how a host admits them (draft) |
 | [Performance](docs/performance.md) | measured read rates and where the limits are |
 | [Roadmap](docs/roadmap.md) | the steps after this one |
 | [Examples](examples/) | configurations, a sample site, systemd, Caddy and NGINX |
