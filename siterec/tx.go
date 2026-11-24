@@ -55,12 +55,15 @@ var (
 	OutcomeDerivation   = pushdrop.Derivation{Protocol: Protocol, KeyID: KeyOutcome}
 )
 
-// SiteID is a site's identifier: SHA-256 of the domain, then the outpoint
-// its first token spends (the txid in hash byte order, the index as four
-// big-endian bytes).
-func SiteID(txid [32]byte, vout uint32) [32]byte {
+// SiteID is a site's identifier: SHA-256 of the domain, the owner's key
+// (33 bytes), then the outpoint its first token spends (the txid in hash
+// byte order, the index as four big-endian bytes). The owner is hashed in
+// so that a token past seq 0, read alone, still proves its owner made the
+// site: another key's chain cannot carry this site id.
+func SiteID(owner []byte, txid [32]byte, vout uint32) [32]byte {
 	h := sha256.New()
 	h.Write([]byte(DomainSiteID))
+	h.Write(owner)
 	h.Write(txid[:])
 	var v [4]byte
 	binary.BigEndian.PutUint32(v[:], vout)

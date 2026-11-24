@@ -2,6 +2,7 @@ package siterec
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"strings"
 
@@ -25,7 +26,8 @@ const (
 	SKPublic   = 10 // whether the site is served
 	SKHeaders  = 11 // header rules, in order
 	SKCreated  = 12 // Unix seconds, the owner's claim; the token's block is the proven bound
-	SKLast     = SKCreated
+	SKOrigin   = 13 // the outpoint the chain's seq 0 spent: txid (hash byte order) || uint32be(vout)
+	SKLast     = SKOrigin
 )
 
 // Rule sets headers on keys with a prefix and a suffix (either may be "").
@@ -54,6 +56,11 @@ type Site struct {
 	Public   bool
 	Headers  []Rule
 	Created  uint64
+	// Origin is the outpoint the chain's seq 0 token spent, carried by
+	// every token: with Owner it is hashed into Site, so any token shows on
+	// its own that its owner made the site.
+	OriginTxid [32]byte
+	OriginVout uint32
 	// Extra holds keys above SKLast, verbatim.
 	Extra cbor.Map
 }
@@ -89,6 +96,7 @@ func (s *Site) fields() cbor.Map {
 		{Key: uint64(SKPublic), Val: s.Public},
 		{Key: uint64(SKHeaders), Val: rules},
 		{Key: uint64(SKCreated), Val: s.Created},
+		{Key: uint64(SKOrigin), Val: origin(s.OriginTxid, s.OriginVout)},
 	}
 }
 
@@ -160,8 +168,16 @@ func DecodeSite(raw []byte) (*Site, error) {
 	if s.Created, err = f.Uint(SKCreated, 0, MaxSafe); err != nil {
 		return nil, err
 	}
+	o, err := f.BytesN(SKOrigin, 36)
+	if err != nil {
+		return nil, err
+	}
+	s.OriginTxid, s.OriginVout = [32]byte(o[:32]), binary.BigEndian.Uint32(o[32:])
 	if (s.Seq == 0) != (s.Prev == [32]byte{}) {
 		return nil, fieldErr(record.ErrRange, SKPrev)
+	}
+	if s.Site != SiteID(s.Owner, s.OriginTxid, s.OriginVout) {
+		return nil, fieldErr(ErrSiteID, SKSite)
 	}
 	return s, nil
 }
@@ -233,9 +249,17 @@ func readRules(f *record.Fields) ([]Rule, error) {
 }
 
 // SameChain reports whether next may follow prev in one site's chain: the
-// same site, bucket and owner, one more seq. The token transactions' own
+// same site, bucket, owner and origin, one more seq. The token transactions' own
 // link (next spends prev) is the module's to check.
 func SameChain(prev, next *Site) bool {
 	return prev.Site == next.Site && prev.Bucket == next.Bucket && bytes.Equal(prev.Owner, next.Owner) &&
-		prev.BucketID == next.BucketID && next.Seq == prev.Seq+1
+		prev.BucketID == next.BucketID && prev.OriginTxid == next.OriginTxid && prev.OriginVout == next.OriginVout &&
+		next.Seq == prev.Seq+1
+}
+
+func origin(txid [32]byte, vout uint32) []byte {
+	b := make([]byte, 36)
+	copy(b, txid[:])
+	binary.BigEndian.PutUint32(b[32:], vout)
+	return b
 }

@@ -114,7 +114,7 @@ func NewRig(t testing.TB) *Rig {
 	r.Tree.AddInput(Coin(1))
 	r.Tree.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: Lock(t, r.Owner, siterec.SiteChainDerivation, [][]byte{siterec.TagFunding}, false)})
 	r.C.Mine(r.Tree)
-	r.Site = siterec.SiteID([32]byte(*r.Tree.TxID()), 0)
+	r.Site = siterec.SiteID(r.Owner.ID, [32]byte(*r.Tree.TxID()), 0)
 	return r
 }
 
@@ -124,7 +124,8 @@ func (r *Rig) Host() siterec.Host { return siterec.Host{Site: r.Site, Headers: r
 // SiteRecord is a site record of the rig's site at seq.
 func (r *Rig) SiteRecord(seq uint64, prev [32]byte) *siterec.Site {
 	return &siterec.Site{Site: r.Site, Bucket: "docs_kqjfmxqhtp", Owner: r.Owner.ID, BucketID: [32]byte{2}, Seq: seq, Prev: prev,
-		Hosts: []string{"docs.example.com"}, Index: "index.html", Public: true, Created: 1795549580}
+		Hosts: []string{"docs.example.com"}, Index: "index.html", Public: true, Created: 1795549580,
+		OriginTxid: [32]byte(*r.Tree.TxID()), OriginVout: 0}
 }
 
 // Terms is terms of the rig's site.

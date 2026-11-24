@@ -300,11 +300,13 @@ func TestOutcomes(t *testing.T) {
 func TestRefusalRaised(t *testing.T) {
 	r := sitetest.NewRig(t)
 	n := newNode(t, r)
-	other := sitetest.NewRig(t)
-	other.Site[0] ^= 1
-	tok, beef := other.Token(other.SiteRecord(0, [32]byte{}), other.Tree, 0)
-	_ = tok
-	_, err := n.tm.IdentifyAdmissibleOutputs(bmodule.WithSubmission(context.Background(), beef), nil, nil, nil)
+	_, beef := r.Token(r.SiteRecord(0, [32]byte{}), r.Tree, 0)
+	tm, err := NewTopicManager(siterec.TopicPrefix+strings.Repeat("ab", 32), n.h, r.C, siterec.DefaultMaxBEEF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.tm = tm
+	_, err = n.tm.IdentifyAdmissibleOutputs(bmodule.WithSubmission(context.Background(), beef), nil, nil, nil)
 	var ref *Refused
 	if !errors.As(err, &ref) || ref.Reason != "site" || n.h.counter["bweb_refused_total/site"] != 1 {
 		t.Fatalf("%v %v", err, n.h.counter)
@@ -353,4 +355,40 @@ func TestQueryRefusals(t *testing.T) {
 	if _, err := n.m.LS.Lookup(context.Background(), &lookup.LookupQuestion{Service: "ls_other", Query: json.RawMessage(`{}`)}); err == nil {
 		t.Fatal("answered another service")
 	}
+}
+
+// A renewal restored before its predecessor (the order within one block is
+// not the chain's) is linked once every row is in; an output admitted again
+// keeps the spend it was told of.
+func TestRestoreOrderAndReadmission(t *testing.T) {
+	r := sitetest.NewRig(t)
+	n := newNode(t, r)
+	tx1, beef1 := r.AdTx(nil, r.Ad(now))
+	op1 := n.submit(tx1, beef1, nil)
+	renewal := r.Ad(now)
+	renewal.Expiry += 3600
+	tx2, beef2 := r.AdTx([]*transaction.TransactionInput{sitetest.Spend(tx1, 0)}, renewal)
+	op2 := n.submit(tx2, beef2, []uint32{1})
+
+	a1, _ := tx1.AtomicBEEF(false)
+	a2, _ := tx2.AtomicBEEF(false)
+	fresh := newNode(t, r)
+	if _, err := fresh.m.LS.Restore(context.Background(), []bmodule.Output{
+		{Outpoint: op2[0], Topic: n.tm.Topic, Beef: a2, BlockHeight: 7},
+		{Outpoint: op1[0], Topic: n.tm.Topic, Beef: a1, BlockHeight: 7},
+	}, storage{}); err != nil {
+		t.Fatal(err)
+	}
+	a := fresh.ask(Query{Kind: KindAdChain, Ad: op2[0].String()}).Result.(AdChain)
+	b := fresh.ask(Query{Kind: KindAdChain, Ad: op1[0].String()}).Result.(AdChain)
+	if a.First != op1[0].String() || b.RenewedBy != op2[0].String() {
+		t.Fatalf("%+v %+v", a, b)
+	}
+
+	n.spend(op1[0], tx2)
+	n.submit(tx1, beef1, nil) // admitted again
+	if ac := n.ask(Query{Kind: KindAdChain, Ad: op1[0].String()}).Result.(AdChain); !ac.Spent {
+		t.Fatalf("%+v", ac)
+	}
+	wantOutpoints(t, n.ask(Query{Kind: KindAds, Site: site(r)}), op2...)
 }

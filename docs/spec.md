@@ -58,6 +58,11 @@ hosts to check it.
 | 10 | public | bool | whether the site is served |
 | 11 | headers | array | up to 32 rules, each `[prefix, suffix, [[name, value], ...]]` |
 | 12 | created | uint | Unix seconds, the owner's claim |
+| 13 | origin | 36 bytes | the outpoint the chain's seq 0 token spent: its txid, hash byte order, then the index as four big-endian bytes; every token of the chain carries it |
+
+`site` must be `SHA-256("bweb site id v1" || owner || origin)`. Because the
+owner's key is hashed in, any token, read alone at any seq, shows that its
+owner made the site: a chain under another key cannot carry the site's id.
 
 An object key: a bstore object key (1 to 1,024 bytes, one line: no control
 character U+0000 to U+001F or U+007F to U+009F, no U+2028 or U+2029), with
@@ -71,7 +76,7 @@ or NUL. A rule may not set a header that describes the bytes:
 the key served with a leading `/`; for each header name the first matching
 rule that sets it wins.
 
-The next token of a site keeps keys 1 to 4 and has `seq` one more. The token
+The next token of a site keeps keys 1 to 4 and 13 and has `seq` one more. The token
 transaction spends the previous one, as a bstore bucket token does.
 
 ## 3. Hosting terms
@@ -171,8 +176,8 @@ satoshi:
 The signature is the owner's strict low-S DER signature over `SHA-256(field 1
 || field 2)` under the locking key. A token at `seq > 0` spends the token at
 `seq - 1`; a token at `seq` 0 spends exactly one output of the owner's site
-chain tree (key id `site-chain`), and `site` is
-`SHA-256("bweb site id v1" || txid || uint32be(vout))` of that outpoint. A
+chain tree (key id `site-chain`), and `origin` is that outpoint (so `site`
+is `SHA-256("bweb site id v1" || owner || txid || uint32be(vout))`). A
 token's output is spent only by its successor; a site whose latest token is
 spent otherwise is **closed**.
 
@@ -235,7 +240,7 @@ outcome record's magic. Outputs of more than one kind are refused (`shape`).
 
 | Kind | BEEF | Rules, in order |
 | --- | --- | --- |
-| Site token | the token and its parent, each proven (bcommon `chaintoken` token shape), at most 192 KiB | one token output of 1 satoshi; the record; `site` is the topic's; locked to and signed by `derive(owner, "site")`; both proven; at seq 0 it spends exactly one output of the owner's site chain tree and `site` is that outpoint's site id, past it it spends the token at seq - 1 of the same chain, whose txid is `prev` |
+| Site token | the token and its parent, each proven (bcommon `chaintoken` token shape), at most 192 KiB | one token output of 1 satoshi; the record; `site` is the topic's; locked to and signed by `derive(owner, "site")`; both proven; at seq 0 it spends exactly one output of the owner's site chain tree and `origin` is that outpoint, past it it spends the token at seq - 1 of the same chain, whose txid is `prev` |
 | Terms | the transaction alone with its own minimal proof, at most 64 KiB | one terms output: the record, `site` the topic's, locked to and signed by `derive(owner, "terms")`; output `vout` is another output, the hosting output under `derive(owner, "hosting")` holding `satoshis`; proven. Both outputs are admitted |
 | Advertisements | as terms | at most 64 advertisement outputs, each well formed and locked to and signed by `derive(host, "serve")`; those for the topic's site are admitted, at least one; proven |
 | Outcome | the carrier and its funding tree (bcommon carrier shape), at most 80 KiB | bstore's carrier rules: one input, one output; the record, `site` the topic's; not mineable; one canonical signature push; the one-field PushDrop under `derive(auditor, "outcome")` and its signature; funded by a funding output under the same key carrying the same value |

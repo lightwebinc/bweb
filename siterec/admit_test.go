@@ -74,9 +74,14 @@ func TestAdmitSiteChain(t *testing.T) {
 func TestAdmitSiteOwnerOnly(t *testing.T) {
 	r := sitetest.NewRig(t)
 	s := r.SiteRecord(0, [32]byte{})
-	s.Owner = r.Server.ID // the record names one key, the token is locked by another
+	// The record names another key (and the site id that key's chain would
+	// have); the token is locked by the rig's owner.
+	s.Owner = r.Server.ID
+	s.Site = siterec.SiteID(s.Owner, s.OriginTxid, s.OriginVout)
+	host := r.Host()
+	host.Site = s.Site
 	_, beef := r.Token(s, r.Tree, 0)
-	_, err := siterec.Admit(context.Background(), beef, nil, r.Host())
+	_, err := siterec.Admit(context.Background(), beef, nil, host)
 	wantReason(t, err, "lock")
 }
 

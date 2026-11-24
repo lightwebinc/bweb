@@ -234,7 +234,7 @@ func (a *Admission) checkSite(ctx context.Context, w *chaintoken.Wire, tx *trans
 		if !bytes.Equal(*sp.Output.LockingScript, FundingScript(mustLockingKey(SiteChainDerivation, s.Owner))) {
 			return fmt.Errorf("%w: seq 0 does not spend a site chain output of the owner", ErrTokenInput)
 		}
-		if s.Site != SiteID(ptxid, sp.Vout) {
+		if s.OriginTxid != ptxid || s.OriginVout != sp.Vout {
 			return ErrSiteID
 		}
 		a.Spends = transaction.Outpoint{Txid: parent.Txid, Index: sp.Vout}

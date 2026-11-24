@@ -51,6 +51,7 @@ type row struct {
 	first   transaction.Outpoint // an advertisement's first in its renewals
 	firstAt uint32               // and that one's block
 	renewed *transaction.Outpoint
+	inputs  []transaction.Outpoint // an advertisement's transaction's inputs
 	outcome *siterec.Outcome
 }
 
@@ -168,7 +169,50 @@ func (s *Service) Restore(ctx context.Context, outputs []bmodule.Output, storage
 		}
 		n++
 	}
+	s.relink()
 	return n, nil
+}
+
+// relink links every renewal the index holds both ends of, once every row
+// is in: a renewal restored before its predecessor (the same block) found
+// it only through storage. Each takes its chain's first sight, walked back
+// through the index, at most maxHops. The caller holds s.mu.
+func (s *Service) relink() {
+	for _, r := range s.rows {
+		if p := s.heldPredecessor(r); p != nil {
+			op := r.op
+			p.renewed = &op
+		}
+	}
+	for _, r := range s.rows {
+		if r.ad == nil {
+			continue
+		}
+		cur := r
+		for hop := 0; hop < maxHops; hop++ {
+			p := s.heldPredecessor(cur)
+			if p == nil {
+				break
+			}
+			cur = p
+		}
+		if cur != r {
+			r.first, r.firstAt = cur.first, cur.firstAt
+		}
+	}
+}
+
+// heldPredecessor is the advertisement the index holds that r renews.
+func (s *Service) heldPredecessor(r *row) *row {
+	if r.ad == nil {
+		return nil
+	}
+	for _, in := range r.inputs {
+		if p := s.rows[in]; p != nil && p.ad != nil && p.site == r.site && bytes.Equal(p.ad.Host, r.ad.Host) && p.ad.Expiry < r.ad.Expiry {
+			return p
+		}
+	}
+	return nil
 }
 
 // height orders unmined rows (an outcome's 0) after every mined one.
@@ -184,6 +228,13 @@ func (s *Service) index(ctx context.Context, op transaction.Outpoint, topic stri
 	site, ok := siterec.TopicSite(topic)
 	if !ok {
 		return fmt.Errorf("not a bweb topic: %s", topic)
+	}
+	if old := s.rows[op]; old != nil {
+		// Admitted again (two submissions raced past the engine's duplicate
+		// check): the same bytes, so the row stands, and a spend it was
+		// told of is never forgotten.
+		old.spent = old.spent || spent
+		return nil
 	}
 	tx, err := chaintoken.Stored(beef, maxStored)
 	if err != nil {
@@ -227,6 +278,9 @@ func (s *Service) index(ctx context.Context, op transaction.Outpoint, topic stri
 			return err
 		}
 		r.first, r.firstAt = op, r.height
+		for _, in := range tx.Inputs {
+			r.inputs = append(r.inputs, transaction.Outpoint{Txid: *in.SourceTXID, Index: in.SourceTxOutIndex})
+		}
 		s.renews(ctx, r, tx, topic)
 	case siterec.ClaimOutcome:
 		rec, err := recordOf(*o.LockingScript, 1)

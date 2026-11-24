@@ -20,6 +20,9 @@ until 1.0, a minor release may change the configuration.
 - The terms record (draft): the hosting output is named by its index in the
   terms' own transaction (a record cannot name its own transaction's id), and
   key 11 is the publisher's key.
+- The site record (draft): key 13 `origin`, and the site id hashes the owner's
+  key with it, so a token at any seq proves on its own that its owner made the
+  site; another key's chain cannot carry the site's id.
 
 ## 0.1.0 - 2026-11-24
 
