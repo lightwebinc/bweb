@@ -39,11 +39,29 @@ import (
 // before it is sent, as an advertisement is, and a command stopped at any
 // point is finished by running it again.
 
-// chainOutputSats is what a site's chain output holds: the first token's
-// satoshi and its fee, with room. The first token spends that output and
-// nothing else of its transaction (admission wants exactly one input from
-// it), so it cannot take a wallet coin that is that transaction's change.
+// chainOutputSats is the least a site's chain output holds: the first
+// token's satoshi and its fee, with room (more for a large record: see
+// Mint). The first token spends that output and nothing else of its
+// transaction (admission wants exactly one input from it), so it cannot
+// take a wallet coin that is that transaction's change.
 const chainOutputSats = 1000
+
+// recordBytes is about how long a site record of these settings is: what
+// its chain output is sized for before the record itself can be made (it
+// names the output).
+func recordBytes(s *Settings) int {
+	n := 300 + len(s.Bucket) + len(s.Index) + len(s.Error)
+	for _, h := range s.Hosts {
+		n += len(h) + 4
+	}
+	for _, r := range s.Headers {
+		n += len(r.Prefix) + len(r.Suffix) + 8
+		for name, v := range r.Set {
+			n += len(name) + len(v) + 6
+		}
+	}
+	return n
+}
 
 // Tx is a transaction of a site's chain.
 type Tx struct {
@@ -234,12 +252,14 @@ func (p *Publisher) Mint(ctx context.Context, s Settings) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tx, coin, err := p.build(ctx, func(fee mint.Input) (*transaction.Transaction, error) {
+	// The chain output pays for the first token: its satoshi and its fee.
+	holds := max(chainOutputSats, 1+p.room(recordBytes(&s)))
+	tx, coin, err := p.build(ctx, holds, 0, func(fee mint.Input) (*transaction.Transaction, error) {
 		change, err := w.Signer().FundScript()
 		if err != nil {
 			return nil, err
 		}
-		return mint.Transition(lock, chainOutputSats, nil, fee, change, p.fees)
+		return mint.Transition(lock, holds, nil, fee, change, p.fees)
 	})
 	if err != nil {
 		return "", err
@@ -293,18 +313,20 @@ func (p *Publisher) Update(ctx context.Context, site string, s Settings) error {
 	return p.Advance(ctx, site)
 }
 
-// build takes a wallet coin and builds a transaction it pays for. The coin
-// is returned for the caller to record; until it is recorded a stop leaves
-// it out of the wallet (bweb fund -txid takes it back).
-func (p *Publisher) build(ctx context.Context, make func(fee mint.Input) (*transaction.Transaction, error)) (*transaction.Transaction, *bwallet.Output, error) {
+// build takes a wallet coin that can pay for outputs of sats satoshis and
+// the fee of a transaction carrying a record of n bytes, and builds the
+// transaction it pays for. The coin is returned for the caller to record;
+// until it is recorded a stop leaves it out of the wallet (bweb fund -txid
+// takes it back).
+func (p *Publisher) build(ctx context.Context, sats uint64, n int, make func(fee mint.Input) (*transaction.Transaction, error)) (*transaction.Transaction, *bwallet.Output, error) {
 	p.readTip(ctx)
 	payer := p.newPayer()
-	fee, err := payer.Take(ctx)
+	need := sats + p.room(n)
+	fee, err := payer.TakeAtLeast(ctx, need)
 	if err != nil {
 		var none *producer.NoCoinError
 		if errors.As(err, &none) {
-			addr, _ := p.h.Address()
-			return nil, nil, fmt.Errorf("the wallet has no coin (pay %s, then bweb fund): %w", addr, err)
+			return nil, nil, p.noCoin(none, need, err)
 		}
 		return nil, nil, err
 	}
@@ -456,7 +478,7 @@ func (p *Publisher) buildToken(ctx context.Context, site string, st *SiteState) 
 		// The first token is paid for by the chain output it spends.
 		tx, err = mint.Transition(lock, 1, nil, spend, change, p.fees)
 	} else {
-		tx, coin, err = p.build(ctx, func(fee mint.Input) (*transaction.Transaction, error) {
+		tx, coin, err = p.build(ctx, 1, len(raw), func(fee mint.Input) (*transaction.Transaction, error) {
 			return mint.Transition(lock, 1, &spend, fee, change, p.fees)
 		})
 	}
