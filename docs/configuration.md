@@ -25,9 +25,9 @@ bweb -version
   "deny_file": "/etc/bweb/deny.txt",
   "sites": [
     {
-      "id": "docs_k3jfmxqhtp",
+      "id": "docs_kqjfmxqhtp",
       "hosts": ["docs.example.com", "www.docs.example.com"],
-      "bucket": "docs-k3jfmxqhtp",
+      "bucket": "docs-kqjfmxqhtp",
       "index": "index.html",
       "error": "404.html",
       "public": true,
@@ -73,7 +73,7 @@ and how its keys map to pages.
 
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `id` | yes | | the site's identifier: the bucket's bstore name (`docs_k3jfmxqhtp`). It is what `site:` entries in the deny list name |
+| `id` | yes | | the site's identifier: the bucket's bstore name (`docs_kqjfmxqhtp`). It is what `site:` entries in the deny list name |
 | `hosts` | yes | | the host names the site answers to, without a port. Compared without case. A name belongs to one site only |
 | `bucket` | yes | | the bucket's S3 name: the bstore name with `_` replaced by `-` |
 | `index` | no | `index.html` | the index document a path ending in `/` serves. A file name, not a path |

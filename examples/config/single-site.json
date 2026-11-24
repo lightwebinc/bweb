@@ -9,9 +9,9 @@
   "deny_file": "/etc/bweb/deny.txt",
   "sites": [
     {
-      "id": "docs_k3jfmxqhtp",
+      "id": "docs_kqjfmxqhtp",
       "hosts": ["docs.example.com", "www.docs.example.com"],
-      "bucket": "docs-k3jfmxqhtp",
+      "bucket": "docs-kqjfmxqhtp",
       "index": "index.html",
       "error": "404.html",
       "public": true,
