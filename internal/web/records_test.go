@@ -197,6 +197,12 @@ func TestRecordNames(t *testing.T) {
 	want(t, get(srv, "GET", "b.example.com", "/"), 404, "no such site") // b's own claim is not bound
 	want(t, get(srv, "GET", "a.example.com", "/"), 200, "home")
 
+	// A bound name stays bound while its site has no token: a's claim
+	// never takes it meanwhile.
+	e.outs[idb] = nil
+	rec.Poll(ctx)
+	want(t, get(srv, "GET", "shared.example.com", "/"), 404, "no such site")
+
 	// A site of the configuration file keeps its name over a record's claim.
 	srv, rec, e, _ = recordServer(t, Site{ID: "static", Bucket: "static_bucket", Hosts: []string{"a.example.com"}, Public: true}, Site{ID: ida})
 	e.outs[ida] = token(a, "docs_kqjfmxqhtp", "a.example.com", "www.example.com")
@@ -218,6 +224,8 @@ func TestRecordSiteConfig(t *testing.T) {
 		"id not a site id":  {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"docs"}`, false},
 		"upper-case id":     {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"` + strings.ToUpper(id) + `"}`, false},
 		"settings in file":  {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"` + id + `","index":"home.html"}`, false},
+		"empty hosts":       {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"` + id + `","hosts":[]}`, false},
+		"named twice":       {`"engine":{"url":"http://127.0.0.1:8280"},`, `{"id":"` + id + `"},{"id":"` + id + `"}`, false},
 		"refresh too short": {`"engine":{"url":"http://127.0.0.1:8280","refresh_ms":10},`, `{"id":"` + id + `"}`, false},
 	} {
 		p := filepath.Join(t.TempDir(), "bweb.json")

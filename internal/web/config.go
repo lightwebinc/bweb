@@ -125,8 +125,13 @@ func (c *Config) check() error {
 		return errors.New("store: max_reads and read_wait_ms are not negative")
 	}
 	seen := map[string]string{}
+	ids := map[string]bool{}
 	for i := range c.Sites {
 		s := &c.Sites[i]
+		if ids[s.ID] && s.ID != "" {
+			return fmt.Errorf("site %s is named twice", s.ID)
+		}
+		ids[s.ID] = true
 		if s.Bucket == "" {
 			if err := c.checkRecordSite(s); err != nil {
 				return err
@@ -163,6 +168,9 @@ func (c *Config) check() error {
 func (c *Config) checkRecordSite(s *Site) error {
 	if _, ok := siteID(s.ID); !ok {
 		return fmt.Errorf("site %q: a site with no bucket is read from its record, and its id is the site id, 64 lower-case hex digits", s.ID)
+	}
+	if s.Hosts != nil && len(s.Hosts) == 0 {
+		return fmt.Errorf("site %s: hosts is empty; omit it to use the record's names", s.ID)
 	}
 	if s.Index != "" || s.Error != "" || s.Public || len(s.Headers) != 0 {
 		return fmt.Errorf("site %s: index, error, public and headers come from the site's record; set them only with a bucket", s.ID)

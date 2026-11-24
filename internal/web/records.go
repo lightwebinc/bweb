@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -42,10 +43,9 @@ type Records struct {
 type watched struct {
 	id    [32]byte
 	hex   string
-	hosts []string // the names the configuration binds, or nil for the record's
+	hosts []string // the names the configuration binds, or none for the record's
 	site  *Site    // the settings served now, or nil
-	seq   uint64
-	state string // the last outcome logged
+	state string   // the last outcome logged
 }
 
 // NewRecords watches the record sites of c for srv. It returns nil when c
@@ -94,8 +94,26 @@ func (r *Records) Run(ctx context.Context) {
 
 // Poll reads every site's record once and serves what it found.
 func (r *Records) Poll(ctx context.Context) {
-	for _, w := range r.watched {
-		site, seq, err := r.read(ctx, w)
+	type result struct {
+		site *Site
+		seq  uint64
+		err  error
+	}
+	// Asked together: an engine that hangs costs one timeout a cycle, not
+	// one a site.
+	results := make([]result, len(r.watched))
+	var wg sync.WaitGroup
+	for i, w := range r.watched {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			site, seq, err := r.read(ctx, w)
+			results[i] = result{site, seq, err}
+		}()
+	}
+	wg.Wait()
+	for i, w := range r.watched {
+		site, seq, err := results[i].site, results[i].seq, results[i].err
 		state := "served"
 		switch {
 		case err != nil:
@@ -104,7 +122,7 @@ func (r *Records) Poll(ctx context.Context) {
 		case site == nil:
 			w.site, state = nil, "no token: not served"
 		default:
-			w.site, w.seq = site, seq
+			w.site = site
 			state = fmt.Sprintf("served at seq %d from bucket %s, public %t", seq, site.Bucket, site.Public)
 		}
 		if state != w.state && ctx.Err() == nil {
@@ -126,15 +144,16 @@ func (r *Records) publish() {
 			bound[h] = true
 		}
 	}
+	// A name the file binds is bound whether or not its site has a token:
+	// it never passes to a record that claims it meanwhile.
+	for _, w := range r.watched {
+		for _, h := range w.hosts {
+			bound[h] = true
+		}
+	}
 	claims := map[string]int{}
 	for _, w := range r.watched {
-		if w.site == nil {
-			continue
-		}
-		if w.hosts != nil {
-			for _, h := range w.hosts {
-				bound[h] = true
-			}
+		if w.site == nil || len(w.hosts) > 0 {
 			continue
 		}
 		for _, h := range w.site.Hosts {
@@ -147,7 +166,7 @@ func (r *Records) publish() {
 			continue
 		}
 		s := *w.site
-		if w.hosts != nil {
+		if len(w.hosts) > 0 {
 			s.Hosts = w.hosts
 		} else {
 			var hosts []string
