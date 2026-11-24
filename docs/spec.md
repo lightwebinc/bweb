@@ -173,8 +173,8 @@ satoshi:
 <derive(owner, "site")> OP_CHECKSIG <62 77 01> <site record> <signature> OP_2DROP OP_DROP
 ```
 
-The signature is the owner's strict low-S DER signature over `SHA-256(field 1
-|| field 2)` under the locking key. A token at `seq > 0` spends the token at
+The signature is the owner's strict low-S DER signature over
+`SHA-256(field 1 || field 2)` under the locking key. A token at `seq > 0` spends the token at
 `seq - 1`; a token at `seq` 0 spends exactly one output of the owner's site
 chain tree (key id `site-chain`), and `origin` is that outpoint (so `site`
 is `SHA-256("bweb site id v1" || owner || txid || uint32be(vout))`). A

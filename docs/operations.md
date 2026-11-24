@@ -42,7 +42,7 @@ published yet: build from source until there is).
 ### Binary and systemd
 
 ```bash
-V=0.1.0
+V=0.2.0
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/bweb_${V}_linux_amd64.tar.gz
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
