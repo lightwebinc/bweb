@@ -7,6 +7,7 @@ import (
 
 	"github.com/lightwebinc/bcommon/cbor"
 	"github.com/lightwebinc/bcommon/record"
+	"github.com/lightwebinc/bstore/storerec"
 )
 
 // The site record's keys (docs/spec.md section 2).
@@ -120,7 +121,7 @@ func DecodeSite(raw []byte) (*Site, error) {
 	if s.Bucket, err = f.Text(SKBucket); err != nil {
 		return nil, err
 	}
-	if !bucketName.MatchString(s.Bucket) {
+	if storerec.CheckBucket(s.Bucket) != nil {
 		return nil, fieldErr(ErrBucket, SKBucket)
 	}
 	if s.Owner, err = readKey33(f, SKOwner); err != nil {
@@ -168,7 +169,7 @@ func DecodeSite(raw []byte) (*Site, error) {
 func readHosts(f *record.Fields) ([]string, error) {
 	a, err := f.Array(SKHosts, MaxHosts)
 	if err != nil {
-		return nil, fmt.Errorf("%w (%v)", ErrHosts, err)
+		return nil, err
 	}
 	if len(a) == 0 {
 		return nil, fieldErr(ErrHosts, SKHosts)

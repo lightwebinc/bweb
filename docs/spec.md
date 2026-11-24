@@ -35,28 +35,33 @@ whatever the decoder accepts re-encodes to the same bytes.
 ## 2. Site
 
 A site's settings: the S3 website configuration of one bucket, with the
-names it answers to. A site's key is its bucket owner's key: a site record is
-admitted only when its owner equals the owner at the tip of the bucket's
-token chain.
+names it answers to. A site's key is its bucket owner's key, and that is
+checked locally: a bstore chain is named by the pair of its owner and its
+bucket id, and a token by any other owner is another chain (bstore
+specification section 3.3). A site record names that pair, and its token is
+admitted only when locked to and signed by `owner`. So a site can only ever
+be the settings of a chain its own key owns, and no node has to ask bstore's
+hosts to check it.
 
 | Key | Name | Type | Rule |
 | --- | --- | --- | --- |
 | 0 | magic | bytes | `bws` 0x01 |
 | 1 | site | 32 bytes | the site's identifier, fixed by its first token |
-| 2 | bucket | text | a bstore bucket name: `[a-z0-9][a-z0-9_]{2,62}` |
-| 3 | owner | 33 bytes | a compressed public key |
+| 2 | bucket | text | a bstore bucket identifier (bstore specification section 3.1): `<name>_<10 lower-case letters>` |
+| 3 | owner | 33 bytes | a key, as bstore's key rule: a canonical compressed point, not the anyone key |
 | 4 | bucket id | 32 bytes | the bucket's identifier |
 | 5 | seq | uint | 0 for the first token, one more for each next |
 | 6 | prev | 32 bytes | the previous token's txid; all zero exactly at seq 0 |
-| 7 | hosts | array of text | 1 to 16 lower-case DNS names of two labels or more, distinct, ascending |
+| 7 | hosts | array of text | 1 to 16 lower-case DNS names: two labels or more, letters, digits and hyphens, a last label that is not all digits; distinct, ascending |
 | 8 | index | text | the index document: an object key with no `/` |
 | 9 | error | text | the error document's key, or empty for none |
 | 10 | public | bool | whether the site is served |
 | 11 | headers | array | up to 32 rules, each `[prefix, suffix, [[name, value], ...]]` |
 | 12 | created | uint | Unix seconds, the owner's claim |
 
-An object key: 1 to 1,024 bytes, no leading `/`, no empty, `.` or `..`
-segment, no control character.
+An object key: a bstore object key (1 to 1,024 bytes, one line: no control
+character U+0000 to U+001F or U+007F to U+009F, no U+2028 or U+2029), with
+no leading `/` and no empty, `.` or `..` segment.
 
 A header rule: `prefix` empty or starting with `/`; 1 to 8 headers, names
 distinct and ascending without case; a value up to 1,024 bytes with no CR, LF
@@ -100,9 +105,9 @@ first's sight.
 | Key | Name | Type | Rule |
 | --- | --- | --- | --- |
 | 0 | magic | bytes | `bwa` 0x01 |
-| 1 | host | 33 bytes | the host's identity key |
+| 1 | host | 33 bytes | the host's identity key, as bstore's key rule |
 | 2 | site | 32 bytes | |
-| 3 | URL | text | `http` or `https`, a host and an optional port; no user information, path, query or fragment; at most 512 bytes |
+| 3 | URL | text | an origin in one spelling, at most 512 bytes: `http://` or `https://`; a host (a DNS name as key 7 of a site, a dotted IPv4 address, or a bracketed IPv6 address in its shortest lower-case form with no zone); optionally `:` and a port 1 to 65535 without leading zeros; nothing after it, not even `/` |
 | 4 | Location | text | an IATA metro code: three upper-case letters |
 | 5 | country | text | ISO 3166-1 alpha-2 |
 | 6 | subdivision | text | ISO 3166-2 within that country (`US-CA`), or empty |
@@ -127,7 +132,7 @@ What one serving challenge found.
 | 6 | passed | uint | at most `samples` |
 | 7 | pass | bool | true exactly when every sample passed |
 | 8 | at | uint | Unix seconds, when the challenge ended |
-| 9 | auditor | 33 bytes | the key of whoever ran it |
+| 9 | auditor | 33 bytes | the key of whoever ran it, as bstore's key rule |
 
 ## 6. The race
 

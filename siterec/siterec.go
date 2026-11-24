@@ -19,6 +19,7 @@ import (
 
 	"github.com/lightwebinc/bcommon/cbor"
 	"github.com/lightwebinc/bcommon/record"
+	"github.com/lightwebinc/bstore/storerec"
 )
 
 // The records' magics: four bytes, the last the version.
@@ -48,7 +49,7 @@ var (
 	ErrKey      = errors.New("siterec: not an object key")
 	ErrRule     = errors.New("siterec: a header rule is malformed or sets a header that describes the bytes")
 	ErrBucket   = errors.New("siterec: not a bstore bucket name")
-	ErrOwner    = errors.New("siterec: not a compressed public key")
+	ErrOwner    = errors.New("siterec: not a canonical compressed public key, or the anyone key")
 	ErrRace     = errors.New("siterec: the race's t, K and checkC are out of order")
 	ErrURL      = errors.New("siterec: not an http or https URL")
 	ErrLocation = errors.New("siterec: not an IATA Location, ISO 3166 country or subdivision")
@@ -81,7 +82,8 @@ func fieldErr(base error, k uint64) error { return fmt.Errorf("%w: key %d", base
 var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // ValidHost reports a lower-case DNS host name: at least two labels, each a
-// letter-digit-hyphen label, 253 bytes at most.
+// letter-digit-hyphen label, 253 bytes at most, and a last label that is not
+// all digits (so an IPv4 address is never a host name).
 func ValidHost(h string) bool {
 	if len(h) == 0 || len(h) > 253 || strings.HasSuffix(h, ".") {
 		return false
@@ -95,22 +97,18 @@ func ValidHost(h string) bool {
 			return false
 		}
 	}
-	return true
+	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
 }
 
-// ValidKey reports an object key a site may name: 1 to 1,024 bytes, no
-// leading slash, no empty, "." or ".." segment, no control character.
+// ValidKey reports an object key a site may name: a bstore object key (1 to
+// 1,024 bytes, one line: no control character, U+2028 or U+2029) with no
+// leading slash and no empty, "." or ".." segment.
 func ValidKey(k string) bool {
-	if k == "" || len(k) > 1024 || strings.HasPrefix(k, "/") {
+	if storerec.CheckObjectKey(k) != nil || strings.HasPrefix(k, "/") {
 		return false
 	}
 	for _, seg := range strings.Split(k, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-	}
-	for _, r := range k {
-		if r < 0x20 || r == 0x7f {
 			return false
 		}
 	}
@@ -133,16 +131,16 @@ func Settable(name string) bool {
 	return true
 }
 
-var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{2,62}$`)
-
 func b32(x [32]byte) []byte { return append([]byte(nil), x[:]...) }
 
+// readKey33 is bstore's key rule: a canonical compressed point that is not
+// the anyone key.
 func readKey33(f *record.Fields, k uint64) ([]byte, error) {
 	b, err := f.Bytes(k)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) != 33 || (b[0] != 2 && b[0] != 3) {
+	if _, err := storerec.CheckKey(b); err != nil {
 		return nil, fieldErr(ErrOwner, k)
 	}
 	return b, nil

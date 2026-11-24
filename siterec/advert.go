@@ -1,7 +1,7 @@
 package siterec
 
 import (
-	"net/url"
+	"net/netip"
 	"regexp"
 	"strings"
 
@@ -44,18 +44,76 @@ var (
 	subdivision = regexp.MustCompile(`^[A-Z]{2}-[A-Z0-9]{1,3}$`)
 )
 
-// ValidServeURL reports a URL a host may serve a site at: http or https, a
-// host and optionally a port, no user information, path, query or fragment.
+// ValidServeURL reports an origin a host may serve a site at, in its one
+// canonical spelling: "http://" or "https://", then a host, then optionally
+// ":" and a port from 1 to 65535 without leading zeros, and nothing else (no
+// user information, path, trailing "/", query or fragment). The host is a
+// lower-case DNS name (ValidHost), a dotted IPv4 address, or an IPv6 address
+// in brackets, in its shortest lower-case form, with no zone.
 func ValidServeURL(s string) bool {
 	if len(s) == 0 || len(s) > MaxURL {
 		return false
 	}
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+	var rest string
+	switch {
+	case strings.HasPrefix(s, "https://"):
+		rest = s[len("https://"):]
+	case strings.HasPrefix(s, "http://"):
+		rest = s[len("http://"):]
+	default:
 		return false
 	}
-	return !strings.ContainsAny(s, " \t\r\n")
+	for i := 0; i < len(rest); i++ {
+		if c := rest[i]; c < 0x21 || c > 0x7e || strings.IndexByte("/?#@\\%", c) >= 0 {
+			return false
+		}
+	}
+	host, port := rest, ""
+	if strings.HasPrefix(rest, "[") {
+		end := strings.IndexByte(rest, ']')
+		if end < 0 {
+			return false
+		}
+		host, rest = rest[1:end], rest[end+1:]
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() || ip.Is4In6() || ip.Zone() != "" || ip.String() != host {
+			return false
+		}
+		if rest != "" {
+			if !strings.HasPrefix(rest, ":") {
+				return false
+			}
+			port = rest[1:]
+			if !validPort(port) {
+				return false
+			}
+		}
+		return true
+	}
+	if i := strings.LastIndexByte(rest, ':'); i >= 0 {
+		host, port = rest[:i], rest[i+1:]
+		if !validPort(port) {
+			return false
+		}
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Is4() && ip.String() == host
+	}
+	return ValidHost(host)
+}
+
+func validPort(p string) bool {
+	if p == "" || len(p) > 5 || p[0] == '0' {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(p); i++ {
+		if p[i] < '0' || p[i] > '9' {
+			return false
+		}
+		n = n*10 + int(p[i]-'0')
+	}
+	return n >= 1 && n <= 65535
 }
 
 func (a *Advertisement) fields() cbor.Map {

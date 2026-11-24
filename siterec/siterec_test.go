@@ -5,10 +5,16 @@ import (
 	"reflect"
 	"testing"
 
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/lightwebinc/bcommon/cbor"
+	"github.com/lightwebinc/bstore/storerec"
 )
 
-func key33(b byte) []byte { k := bytes.Repeat([]byte{b}, 33); k[0] = 2; return k }
+// key33 is a real compressed key, from a fixed scalar.
+func key33(b byte) []byte {
+	k, _ := ec.PrivateKeyFromBytes(bytes.Repeat([]byte{b}, 32))
+	return k.PubKey().Compressed()
+}
 func h32(b byte) [32]byte {
 	var x [32]byte
 	for i := range x {
@@ -19,7 +25,7 @@ func h32(b byte) [32]byte {
 
 func site() *Site {
 	return &Site{
-		Site: h32(1), Bucket: "docs_k3jfmxqhtp", Owner: key33(7), BucketID: h32(2),
+		Site: h32(1), Bucket: "docs_kqjfmxqhtp", Owner: key33(7), BucketID: h32(2),
 		Seq: 3, Prev: h32(4), Hosts: []string{"docs.example.com", "www.docs.example.com"},
 		Index: "index.html", Error: "404.html", Public: true, Created: 1795549580,
 		Headers: []Rule{
@@ -103,8 +109,16 @@ func TestSiteRefusals(t *testing.T) {
 		reason string
 	}{
 		{"bucket", func(s *Site) { s.Bucket = "Docs" }, "bucket"},
+		{"bucket without its suffix", func(s *Site) { s.Bucket = "abc" }, "bucket"},
+		{"bucket suffix with a digit", func(s *Site) { s.Bucket = "docs_k3jfmxqhtp" }, "bucket"},
 		{"owner", func(s *Site) { s.Owner = s.Owner[:32] }, "owner"},
+		{"owner off the curve", func(s *Site) { s.Owner = append([]byte{2}, bytes.Repeat([]byte{0xff}, 32)...) }, "owner"},
+		{"the anyone key", func(s *Site) { s.Owner = storerec.AnyoneKey }, "owner"},
 		{"no host", func(s *Site) { s.Hosts = nil }, "hosts"},
+		{"an IPv4 address as a host", func(s *Site) { s.Hosts = []string{"192.0.2.1"} }, "host"},
+		{"numeric last label", func(s *Site) { s.Hosts = []string{"a.1"} }, "host"},
+		{"C1 control in the error key", func(s *Site) { s.Error = "a\u0085b" }, "key"},
+		{"U+2028 in the index", func(s *Site) { s.Index = "a\u2028b" }, "index"},
 		{"upper-case host", func(s *Site) { s.Hosts = []string{"Docs.example.com"} }, "host"},
 		{"one-label host", func(s *Site) { s.Hosts = []string{"localhost"} }, "host"},
 		{"hosts not ascending", func(s *Site) { s.Hosts = []string{"www.example.com", "a.example.com"} }, "hosts"},
@@ -155,6 +169,19 @@ func TestAdvertisementRefusals(t *testing.T) {
 		reason string
 	}{
 		{"a path", func(a *Advertisement) { a.URL = "https://192.0.2.10/site" }, "url"},
+		{"a trailing slash", func(a *Advertisement) { a.URL = "https://192.0.2.10/" }, "url"},
+		{"an empty query", func(a *Advertisement) { a.URL = "http://h.example?" }, "url"},
+		{"an empty fragment", func(a *Advertisement) { a.URL = "http://h.example#" }, "url"},
+		{"port 0", func(a *Advertisement) { a.URL = "http://h.example:0" }, "url"},
+		{"port over 65535", func(a *Advertisement) { a.URL = "http://h.example:99999" }, "url"},
+		{"an empty port", func(a *Advertisement) { a.URL = "http://h.example:" }, "url"},
+		{"a port with a leading zero", func(a *Advertisement) { a.URL = "http://h.example:080" }, "url"},
+		{"an empty label", func(a *Advertisement) { a.URL = "http://a..b" }, "url"},
+		{"an underscore", func(a *Advertisement) { a.URL = "http://a_b.example" }, "url"},
+		{"a non-ASCII host", func(a *Advertisement) { a.URL = "http://\u00e9.example" }, "url"},
+		{"upper case", func(a *Advertisement) { a.URL = "HTTP://H.EXAMPLE" }, "url"},
+		{"an IPv6 zone", func(a *Advertisement) { a.URL = "http://[fe80::1%25eth0]" }, "url"},
+		{"IPv6 not in its shortest form", func(a *Advertisement) { a.URL = "http://[2001:db8:0:0:0:0:0:1]" }, "url"},
 		{"a query", func(a *Advertisement) { a.URL = "https://192.0.2.10/?x=1" }, "url"},
 		{"user information", func(a *Advertisement) { a.URL = "https://u:p@192.0.2.10" }, "url"},
 		{"ftp", func(a *Advertisement) { a.URL = "ftp://192.0.2.10" }, "url"},
@@ -170,11 +197,13 @@ func TestAdvertisementRefusals(t *testing.T) {
 			t.Errorf("%s: %v (%s), want %s", tc.name, err, Reason(err), tc.reason)
 		}
 	}
-	a := ad()
-	a.Subdivision = ""
-	a.URL = "http://198.51.100.7:8480"
-	if _, err := a.Encode(); err != nil {
-		t.Fatalf("no subdivision, plain http with a port: %v", err)
+	for _, u := range []string{"http://198.51.100.7:8480", "https://docs.example.com", "http://[2001:db8::1]:8480", "https://[2001:db8::1]"} {
+		a := ad()
+		a.Subdivision = ""
+		a.URL = u
+		if _, err := a.Encode(); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
 	}
 }
 
