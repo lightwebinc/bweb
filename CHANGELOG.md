@@ -30,6 +30,11 @@ until 1.0, a minor release may change the configuration.
   its own, the bucket owner's identity file, the engines), and submits them
   to the engines. `bweb address` and `bweb fund` take `-publisher`.
 
+- Metrics: `metrics_listen` serves `/metrics` in Prometheus form (answers by
+  site and status, request and first-byte times, the store's read slots,
+  their wait and results, record polls, advertisements, the wallet), and
+  `pprof_listen` serves Go's profiles.
+
 ### Changed
 
 - bcommon v0.39.0.

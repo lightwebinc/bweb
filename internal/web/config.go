@@ -28,6 +28,12 @@ type Config struct {
 	Listen string `json:"listen"`
 	// Store names where objects are read from.
 	Store StoreConfig `json:"store"`
+	// MetricsListen is an address the server's metrics are served on
+	// (/metrics, Prometheus form); PprofListen one for Go's profiles
+	// (/debug/pprof). Loopback or a private address: neither is for
+	// readers. Optional.
+	MetricsListen string `json:"metrics_listen,omitempty"`
+	PprofListen   string `json:"pprof_listen,omitempty"`
 	// DenyFile is a list of what this server refuses to serve, one entry a
 	// line (see Deny). Optional.
 	DenyFile string `json:"deny_file,omitempty"`

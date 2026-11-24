@@ -205,9 +205,12 @@ func (r *Records) Poll(ctx context.Context) {
 		case err != nil:
 			// The last settings stand.
 			state = "the engine did not answer: " + err.Error()
+			r.srv.Metrics.recordPoll("error")
 		case site == nil:
 			w.site, state = nil, "no token: not served"
+			r.srv.Metrics.recordPoll("no_token")
 		default:
+			r.srv.Metrics.recordPoll("served")
 			w.site = site
 			state = fmt.Sprintf("served at seq %d from bucket %s, public %t", seq, site.Bucket, site.Public)
 		}
@@ -275,6 +278,7 @@ func (r *Records) publish() {
 	r.servedMu.Lock()
 	r.served = served
 	r.servedMu.Unlock()
+	r.srv.Metrics.served(len(served))
 }
 
 // Served are the record sites served now: those with a token that says

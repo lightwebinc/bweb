@@ -30,6 +30,8 @@ type Server struct {
 	deny     *Deny
 	logf     func(string, ...any)
 	failures oncePerSecond
+	// Metrics, when set, counts every answer.
+	Metrics *Metrics
 }
 
 // oncePerSecond counts events and lets one a second be reported.
@@ -81,37 +83,56 @@ func (s *Server) SetSites(sites []*Site) {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil || r.URL.Path == HealthPath {
+		s.serve(w, r)
+		return
+	}
+	start := time.Now()
+	c := &counted{ResponseWriter: w}
+	s.Metrics.flight(1)
+	site := s.serve(c, r)
+	s.Metrics.flight(-1)
+	end := time.Now()
+	if c.code == 0 {
+		c.code, c.first = http.StatusOK, end
+	}
+	s.Metrics.request(site, c.code, c.bytes, c.first.Sub(start), end.Sub(start))
+}
+
+// serve answers a request and returns the id of the site it was for, or
+// "none".
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 	if r.URL.Path == HealthPath {
 		// Liveness, on any host name: what a front server or a DNS health
 		// check asks. It says the server answers, not that a site is whole.
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = io.WriteString(w, "ok\n")
-		return
+		return "none"
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+		return "none"
 	}
 	site := (*s.sites.Load())[hostOf(r.Host)]
 	if site == nil || !site.Public {
 		http.Error(w, "no such site", http.StatusNotFound)
-		return
+		return "none"
 	}
 	s.deny.refresh()
 	if s.deny.Has("site", site.ID) {
 		unavailable(w)
-		return
+		return site.ID
 	}
 	// The path is taken as sent, cleaned: no dot segments reach the store.
 	p := r.URL.Path
 	if len(p) > maxPath {
 		http.Error(w, "path too long", http.StatusRequestURITooLong)
-		return
+		return site.ID
 	}
 	if p == "" || p[0] != '/' {
 		http.Error(w, "bad path", http.StatusBadRequest)
-		return
+		return site.ID
 	}
 	dir := strings.HasSuffix(p, "/")
 	p = path.Clean(p)
@@ -126,7 +147,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a, err := s.store.Read(r.Context(), site.Bucket, key, head, r.Header)
 	if err != nil {
 		s.fail(w, err)
-		return
+		return site.ID
 	}
 	if a.Status == http.StatusNotFound {
 		a.Body.Close()
@@ -140,19 +161,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						target += "?" + r.URL.RawQuery
 					}
 					http.Redirect(w, r, target, http.StatusMovedPermanently)
-					return
+					return site.ID
 				}
 			}
 		}
 		s.notFound(w, r.Context(), site, head)
-		return
+		return site.ID
 	}
 	defer a.Body.Close()
 	if s.denied(a) {
 		unavailable(w)
-		return
+		return site.ID
 	}
 	s.send(w, site, "/"+key, a, a.Status, head)
+	return site.ID
 }
 
 // denied reports whether the object an answer carries is on the deny list,

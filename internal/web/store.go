@@ -51,6 +51,17 @@ type S3Store struct {
 	now       func() time.Time
 	slots     chan struct{}
 	wait      time.Duration
+	metrics   *Metrics
+}
+
+// Instrument has the store count its reads in m.
+func (s *S3Store) Instrument(m *Metrics) {
+	if m == nil {
+		return
+	}
+	s.metrics = m
+	m.slotsBound.Set(float64(cap(s.slots)))
+	m.storeInFlight = func() float64 { return float64(len(s.slots)) }
 }
 
 // ErrSlowDown is a read the store refused because it is shedding load.
@@ -104,23 +115,40 @@ func (b *slotBody) Close() error {
 
 func (s *S3Store) Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error) {
 	// A slot is held from the request until the answer's body is closed.
+	asked := time.Now()
 	t := time.NewTimer(s.wait)
 	select {
 	case s.slots <- struct{}{}:
 		t.Stop()
 	case <-t.C:
+		s.metrics.storeRead("busy", time.Since(asked), 0)
 		return nil, ErrBusy
 	case <-ctx.Done():
 		t.Stop()
+		s.metrics.storeRead("canceled", time.Since(asked), 0)
 		return nil, ctx.Err()
 	}
+	got := time.Now()
 	var once sync.Once
 	release := func() { once.Do(func() { <-s.slots }) }
 	a, err := s.read(ctx, bucket, key, head, cond)
 	if err != nil {
 		release()
+		result := "error"
+		switch {
+		case errors.Is(err, ErrSlowDown):
+			result = "slow_down"
+		case ctx.Err() != nil:
+			result = "canceled"
+		}
+		s.metrics.storeRead(result, got.Sub(asked), time.Since(got))
 		return nil, err
 	}
+	result := "ok"
+	if a.Status == http.StatusNotFound {
+		result = "not_found"
+	}
+	s.metrics.storeRead(result, got.Sub(asked), time.Since(got))
 	a.Body = &slotBody{a.Body, release}
 	return a, nil
 }
