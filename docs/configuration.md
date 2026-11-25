@@ -54,7 +54,7 @@ More in [examples/config](../examples/config).
 | `sites` | no | none | the sites served. A server with none answers only its health path |
 | `engine` | with a site read from its record | | the node's own overlay engine ([below](#sites-read-from-their-records)) |
 | `host` | no | none | the node's wallet and its view of the chain ([below](#the-hosts-wallet)) |
-| `publisher` | no | none | a site owner's wallet and engines, for `bweb site` ([below](#publishing-a-site)) |
+| `publisher` | no | none | a site owner's wallet and engines, for `bweb site` ([below](#publishing-a-site)) and `bweb race` ([below](#running-a-hosting-race)) |
 
 ## Store
 
@@ -313,7 +313,8 @@ minting the record's next token.
 | --- | --- | --- | --- |
 | `publisher.data` | yes | | where the publisher's coin and its sites' chains are kept. Mode `0700`. Back it up: it holds each site's chain |
 | `publisher.identity_file` | no | the identity `bweb init` made under `data` | the bucket owner's identity file. A site's key is its bucket owner's key, so name the identity that owns the bucket. The file is read, never written; the owner's bstore wallet is not touched |
-| `publisher.engines` | yes | | the overlay engines the site's tokens are submitted to |
+| `publisher.engines` | yes | | the overlay engines the site's tokens and a race's records are submitted to, and that a race asks for the servers advertising the site. Name every engine a serving node publishes at: a node publishes its advertisement at its own engine only |
+| `publisher.challenge_private` | no | `false` | let a race challenge a server whose advertised address is loopback, private, link-local, shared (100.64.0.0/10), reserved or NAT64. Off, such a server fails unread: an advertisement is anyone's, and its URL must not point your client at your own network. On for a test network |
 | `publisher.network`, `chain`, `settle`, `headers`, `arcade_key`, `rpc_user`, `rpc_pass_file`, `fee` | as for `host` | | the chain settings, as [the host's](#the-hosts-wallet) |
 
 ```bash
@@ -352,6 +353,78 @@ them return as change. An update costs one fee.
 Every transaction is written to `sites.json` in the data directory, with the
 coin it spends, before it is sent; a command stopped at any point is
 finished by running it or `site publish` again.
+
+## Running a hosting race
+
+A site's owner pays servers to serve it with a hosting race
+([spec.md](spec.md) section 7): a bounty for one term, paid to the first
+servers that prove, by ordinary reads, that they serve the site. It is run
+with `bweb race`, from the same `publisher` block, wallet and engines as
+`bweb site`. The `store` block names the publisher's own bstore gateway by
+its S3 endpoint and a key that may list and read the site's bucket: a
+challenge compares what a server answers with what that gateway proves.
+
+```bash
+bweb race open -config bweb.json -site <id> -satoshis 30000 -k 3 -t 1 \
+     -term 86400 -deadline 144 -checks 8 -first-byte 2000
+bweb race run -config bweb.json -site <id>
+bweb race run -config bweb.json -site <id> -close
+bweb race show -config bweb.json -race <race id>
+bweb race reclaim -config bweb.json -race <race id>
+```
+
+| Command | What it does |
+| --- | --- |
+| `race open` | prints the race's id, mints the hosting terms beside a hosting output of the bounty, waits for their block and hands them to the engines. One race a site at a time |
+| `race run` | asks every engine for the site's advertisements, ranks the servers by the block of each one's first advertisement (read from the chain, not from an engine), challenges them in rank order until `K` have passed (at most `3K + 8` servers a run), publishes an outcome record for each challenge, and, once `K` have passed, pays them by rank in one transaction. With fewer, the race stays open and the command says so (and exits non-zero): run it again as servers arrive |
+| `race run -close` | settles with the servers that have passed when at least `t` have; otherwise closes the race with nothing paid |
+| `race run -retry` | challenges again the servers that failed, in this race or the site's last. Without it a server that failed is not challenged again in the same race, and one that failed in the site's last race is skipped for this one |
+| `race run -outcomes=false` | publishes no outcome records (a race then needs no funding tree) |
+| `race show` | the races held; with `-race`, one race: its servers, their challenges and its settlement |
+| `race reclaim` | spends an unpaid bounty back to the wallet, once the race's deadline has come |
+
+| Term | Flag | Default | Meaning |
+| --- | --- | --- | --- |
+| Bounty | `-satoshis` | required | paid out whole, by rank: with three paid, about 42%, 34% and 24% |
+| `K` | `-k` | 3 | servers paid. 1 to 64 |
+| `t` | `-t` | 1 | servers that must pass before any is paid. 1 to `K` |
+| Term | `-term` | 86400 | seconds a paid server is expected to stay advertised and serving. Keep it short: a server that stops after it is paid costs at most one term |
+| Deadline | `-deadline` | 144 | blocks after the terms mine when the bounty may be reclaimed. A race is not run past it |
+| Reads | `-checks` | 8 | reads in a challenge. With 3 or more, one is the directory path and one an absent key |
+| First byte | `-first-byte` | 2000 | the most milliseconds a read's first byte may take, measured from where the command runs |
+
+What a race costs beyond its bounty: the terms' own satoshi and three miner
+fees (the terms, the settlement, and a funding tree of one satoshi for each
+outcome record it may publish, 8 to 64 of them). Outcome records are not
+mined and pay no fee.
+
+Every transaction is written to `races.json` in the data directory, with
+the coin it spends, before it is sent; a command stopped at any point is
+finished by `bweb race run`. Back the directory up: it holds each race's
+terms, which a settlement or a reclaim spends.
+
+### What a serving node does
+
+A node that advertises needs nothing more to race. It is challenged by
+ordinary reads at `host.url`, which cost it nothing a reader's do not.
+It is paid without being told: each pass, it remembers the open races of
+the sites it advertises (the terms its engine lists, verified against its
+own headers and signed by the site's owner), watches each hosting output, and when one is spent looks in
+the spending transaction for the output of each rank it could hold. One it
+finds is taken into the wallet once its transaction has mined, and logged:
+
+```text
+bweb: site <id>: paid 12600 satoshis at rank 1 by race <race id> (<txid>.0)
+```
+
+The races watched and the payments taken are kept in `ads.json`.
+
+One limit today: a settlement or a reclaim carries no record, so no engine
+is told that a race's hosting output is spent, and an engine goes on
+listing the race's terms as open. A node with `host.advertise` `terms`
+therefore keeps a site advertised after its race has settled. The race
+itself does not depend on it: the publisher's client and a node's payment
+watch both ask the chain, not the engine, what is spent.
 
 ## The deny list
 

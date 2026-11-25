@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -241,15 +242,84 @@ func (s *S3Store) read(ctx context.Context, bucket, key string, head bool, cond 
 
 const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
+// Object is one object of a listing.
+type Object struct {
+	Key  string
+	ETag string
+	Size uint64
+}
+
+// listXML is the part of a ListObjectsV2 answer List reads.
+type listXML struct {
+	IsTruncated bool `xml:"IsTruncated"`
+	Contents    []struct {
+		Key  string `xml:"Key"`
+		ETag string `xml:"ETag"`
+		Size uint64 `xml:"Size"`
+	} `xml:"Contents"`
+}
+
+// maxListing bounds one page of a listing as it is read.
+const maxListing = 4 << 20
+
+// List is one page of a bucket's objects whose keys come after the key
+// given, in key order (ListObjectsV2), and whether there are more. It
+// takes no read slot: a listing is a publisher's, not a reader's.
+func (s *S3Store) List(ctx context.Context, bucket, after string) ([]Object, bool, error) {
+	path := "/" + uriEncode(bucket)
+	query := "list-type=2"
+	if after != "" {
+		query += "&start-after=" + queryEncode(after)
+	}
+	u := &url.URL{Scheme: s.endpoint.Scheme, Host: s.endpoint.Host, Path: "/" + bucket, RawPath: path, RawQuery: query}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, false, err
+	}
+	s.signQuery(req, path, query)
+	res, err := s.client.Do(req)
+	if err != nil {
+		return nil, false, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxListing+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("store: listing %s: %s: %s", bucket, res.Status, slowDownBound(body[:min(len(body), 2048)]))
+	}
+	if len(body) > maxListing {
+		return nil, false, fmt.Errorf("store: listing %s: a page of more than %d bytes", bucket, maxListing)
+	}
+	var page listXML
+	if err := xml.Unmarshal(body, &page); err != nil {
+		return nil, false, fmt.Errorf("store: listing %s: %w", bucket, err)
+	}
+	out := make([]Object, 0, len(page.Contents))
+	for _, c := range page.Contents {
+		out = append(out, Object{Key: c.Key, ETag: c.ETag, Size: c.Size})
+	}
+	return out, page.IsTruncated, nil
+}
+
+// queryEncode is Signature Version 4's encoding of a query value: every
+// byte but the unreserved ones.
+func queryEncode(s string) string { return strings.ReplaceAll(uriEncode(s), "/", "%2F") }
+
 // sign adds Signature Version 4 headers for a request with no body and no
 // query, signing host, x-amz-content-sha256 and x-amz-date.
-func (s *S3Store) sign(req *http.Request, path string) {
+func (s *S3Store) sign(req *http.Request, path string) { s.signQuery(req, path, "") }
+
+// signQuery is sign for a request whose query is given as it is sent: its
+// parameters in name order, each value encoded by queryEncode.
+func (s *S3Store) signQuery(req *http.Request, path, query string) {
 	t := s.now().UTC()
 	date, day := t.Format("20060102T150405Z"), t.Format("20060102")
 	req.Header.Set("X-Amz-Date", date)
 	req.Header.Set("X-Amz-Content-Sha256", emptySHA256)
 	const signed = "host;x-amz-content-sha256;x-amz-date"
-	canonical := strings.Join([]string{req.Method, path, "",
+	canonical := strings.Join([]string{req.Method, path, query,
 		"host:" + s.endpoint.Host, "x-amz-content-sha256:" + emptySHA256, "x-amz-date:" + date, "",
 		signed, emptySHA256}, "\n")
 	scope := day + "/" + s.region + "/s3/aws4_request"

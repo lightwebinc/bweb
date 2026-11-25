@@ -168,13 +168,22 @@ type PublisherConfig struct {
 	// under data. The coin is kept under data either way, apart from the
 	// owner's bstore wallet.
 	IdentityFile string `json:"identity_file,omitempty"`
-	// Engines are the overlay engines a site's tokens are submitted to.
+	// Engines are the overlay engines a site's tokens and a race's
+	// records are submitted to, and that a race asks for the servers
+	// advertising a site: every one of them, since a server publishes its
+	// advertisement at its own engine.
 	Engines []string `json:"engines,omitempty"`
+	// ChallengePrivate lets a race challenge a server whose advertised
+	// address is loopback, private or link-local. Off (the default), such
+	// an address fails its challenge unread: an advertisement is anyone's,
+	// and its URL must not point the publisher's client at its own
+	// network.
+	ChallengePrivate bool `json:"challenge_private,omitempty"`
 }
 
 func (p *PublisherConfig) check() error {
 	if p.Data == "" {
-		if p.IdentityFile != "" || len(p.Engines) != 0 {
+		if p.IdentityFile != "" || len(p.Engines) != 0 || p.ChallengePrivate {
 			return errors.New("publisher: data is required with any other publisher setting")
 		}
 		return p.HostConfig.check()

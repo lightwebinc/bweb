@@ -1,0 +1,428 @@
+package host
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"net/url"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/lightwebinc/bweb/internal/web"
+	"github.com/lightwebinc/bweb/siterec"
+)
+
+// A serving challenge (docs/spec.md section 7) is a handful of ordinary
+// reads of a site at a server's advertised address, each held to what the
+// challenger's own store says the object is. The store is the publisher's
+// bstore gateway, which proves every answer before it gives it, so what a
+// sample is compared with is the site's proven content.
+
+// Reference is where a challenger reads what a site's objects are: its
+// own store.
+type Reference interface {
+	List(ctx context.Context, bucket, after string) ([]web.Object, bool, error)
+	Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*web.Answer, error)
+}
+
+// Bounds of a challenge.
+const (
+	// sampleWhole is the largest object a sample reads whole; a larger one
+	// is sampled by one range of sampleRange bytes at a drawn offset.
+	sampleWhole = 4 << 20
+	sampleRange = 1 << 20
+	// maxKeys is how many of a site's keys a challenge draws from: the
+	// first that many in key order.
+	maxKeys = 100_000
+	// sampleTimeout bounds one sample, whatever the server does, and
+	// maxBudget one server's whole challenge.
+	sampleTimeout = 60 * time.Second
+	maxBudget     = 5 * time.Minute
+)
+
+// Challenge is one site's serving challenge, run against any number of
+// servers.
+type Challenge struct {
+	Ref    Reference
+	Bucket string // the bucket's S3 name at the store
+	Host   string // the site's host name a sample asks for
+	Index  string // the index document
+	Error  string // the error document's key, or empty
+	// Samples is how many reads a challenge makes, the directory and
+	// absent-key reads among them.
+	Samples int
+	// FirstByte is the most a sample's first byte may take, from the
+	// request to the first byte of the answer.
+	FirstByte time.Duration
+	// Private allows a server at a loopback, private or link-local
+	// address. Off, such an address is refused before anything is sent: an
+	// advertisement is anyone's, and its URL must not point a challenger
+	// at its own network.
+	Private bool
+	// Budget is the most one server's challenge may take; zero is a bound
+	// from the reads and the first-byte bound (budget).
+	Budget time.Duration
+
+	keys   []web.Object
+	client *http.Client
+}
+
+// Result is what one challenge found.
+type Result struct {
+	Samples int
+	Passed  int
+	// Failures says why each failed sample failed, the path first.
+	Failures []string
+}
+
+// Pass is the verdict: every sample passed, and at least one was taken.
+func (r Result) Pass() bool { return r.Samples > 0 && r.Passed == r.Samples }
+
+// ErrNoKeys is a site whose bucket holds no object a path answers: there
+// is nothing to sample.
+var ErrNoKeys = errors.New("the site's bucket holds no object to sample")
+
+// errPrivate is a server address a challenge will not dial.
+var errPrivate = errors.New("the address is loopback, private or link-local (publisher.challenge_private allows it)")
+
+// Prepare reads the site's keys from the store. It is called once, before
+// any server is challenged, so every server is sampled from the same keys.
+func (c *Challenge) Prepare(ctx context.Context) error {
+	c.keys = nil
+	after := ""
+	for len(c.keys) < maxKeys {
+		page, more, err := c.Ref.List(ctx, c.Bucket, after)
+		if err != nil {
+			return fmt.Errorf("listing the site's bucket at the store: %w", err)
+		}
+		for _, o := range page {
+			// Only a key a site can serve at its own path is drawn: one
+			// with an empty, "." or ".." segment (a directory marker
+			// among them) has no path that answers it.
+			if siterec.ValidKey(o.Key) {
+				c.keys = append(c.keys, o)
+			}
+		}
+		if !more || len(page) == 0 {
+			break
+		}
+		after = page[len(page)-1].Key
+	}
+	if len(c.keys) == 0 {
+		return ErrNoKeys
+	}
+	dial := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		if c.Private {
+			return nil
+		}
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		if ip := net.ParseIP(host); ip == nil || !publicAddr(ip) {
+			return errPrivate
+		}
+		return nil
+	}}
+	c.client = &http.Client{
+		Transport: &http.Transport{DialContext: dial.DialContext, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: sampleTimeout, DisableCompression: true},
+		// A redirect is not the object: it is read as the answer it is.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return nil
+}
+
+// notPublic are the address blocks a challenge does not dial beyond the
+// ones net.IP names itself: shared address space (RFC 6598), the IETF
+// protocol assignments (RFC 6890), benchmarking (RFC 2544) and the NAT64
+// prefix (RFC 6052), which maps onto IPv4 addresses of any kind.
+var notPublic = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "64:ff9b::/96"} {
+		_, n, err := net.ParseCIDR(c)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}()
+
+// publicAddr reports an address a challenge may dial without
+// challenge_private: not loopback, private, link-local, multicast,
+// unspecified, or in one of the notPublic blocks.
+func publicAddr(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, n := range notPublic {
+		if n.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// budget is the most one server's whole challenge may take: each read its
+// first-byte bound and ten seconds to arrive, and never more than
+// maxBudget. Reads not made when it runs out fail.
+func (c *Challenge) budget() time.Duration {
+	if c.Budget > 0 {
+		return c.Budget
+	}
+	return min(time.Duration(max(c.Samples, 1))*(c.FirstByte+10*time.Second), maxBudget)
+}
+
+// draw is a number below n from the system's random source.
+func draw(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		panic(err) // the system's random source failed
+	}
+	return int(v.Int64())
+}
+
+// Run challenges the server at base, an advertisement's URL: the directory
+// path and an absent key once each when there is room for them, and drawn
+// keys for the rest. It needs Prepare. A sample the challenger itself
+// could not judge (its store did not answer) is an error, not a failure:
+// the server is not blamed for it.
+func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
+	var res Result
+	if c.client == nil {
+		return res, errors.New("the challenge is not prepared")
+	}
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return res, fmt.Errorf("the advertised URL %q is not an http or https origin", base)
+	}
+	base = u.Scheme + "://" + u.Host
+	outer := ctx
+	ctx, cancel := context.WithTimeout(ctx, c.budget())
+	defer cancel()
+	// spent reports the server's time run out, and fails the reads not
+	// made: a server that answers slowly enough to outlast its challenge
+	// has not passed it.
+	spent := func(left int) bool {
+		if ctx.Err() == nil || outer.Err() != nil {
+			return false
+		}
+		for ; left > 0; left-- {
+			res.Samples++
+			res.Failures = append(res.Failures, "not read: the challenge's time ran out")
+		}
+		return true
+	}
+	note := func(path string, err error) {
+		res.Samples++
+		if err == nil {
+			res.Passed++
+			return
+		}
+		res.Failures = append(res.Failures, path+": "+err.Error())
+	}
+	n := max(c.Samples, 1)
+	if n >= 3 {
+		// The directory path answers the index document, and an absent
+		// key the error document (with none set, a plain 404).
+		refErr, srvErr := c.sample(ctx, base, "/", c.Index, http.StatusOK)
+		if refErr == nil {
+			note("/", srvErr)
+			n--
+		} else if spent(n) {
+			return res, nil
+		} else if !errors.Is(refErr, errNoObject) {
+			return res, refErr
+		}
+		var b [8]byte
+		_, _ = rand.Read(b[:])
+		absent := "/bweb-absent-" + hex.EncodeToString(b[:])
+		refErr, srvErr = c.sample(ctx, base, absent, c.Error, http.StatusNotFound)
+		switch {
+		case refErr == nil:
+			note(absent, srvErr)
+			n--
+		case errors.Is(refErr, errNoObject):
+			// The site names an error document its bucket does not hold:
+			// nothing to compare, so the sample is only the status.
+			note(absent, c.status(ctx, base, absent, http.StatusNotFound))
+			n--
+		case spent(n):
+			return res, nil
+		default:
+			return res, refErr
+		}
+	}
+	for i := 0; i < n; i++ {
+		if outer.Err() != nil {
+			return res, outer.Err()
+		}
+		if spent(n - i) {
+			return res, nil
+		}
+		k := c.keys[draw(len(c.keys))]
+		path := (&url.URL{Path: "/" + k.Key}).EscapedPath()
+		refErr, srvErr := c.sample(ctx, base, path, k.Key, http.StatusOK)
+		if refErr != nil {
+			if errors.Is(refErr, errNoObject) {
+				// Deleted since the listing: not the server's fault, and
+				// not a sample.
+				continue
+			}
+			if spent(n - i) {
+				return res, nil
+			}
+			return res, refErr
+		}
+		note(path, srvErr)
+	}
+	if res.Samples == 0 {
+		return res, ErrNoKeys
+	}
+	return res, nil
+}
+
+// errNoObject is a key the store does not hold.
+var errNoObject = errors.New("the store holds no such object")
+
+// status is a sample of the status alone.
+func (c *Challenge) status(ctx context.Context, base, path string, want int) error {
+	ctx, cancel := context.WithTimeout(ctx, sampleTimeout)
+	defer cancel()
+	res, _, err := c.get(ctx, base+path, "")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode != want {
+		return fmt.Errorf("status %d, want %d", res.StatusCode, want)
+	}
+	return nil
+}
+
+// get asks the server for a URL with the site's host name, and answers
+// how long the first byte of the answer took.
+func (c *Challenge) get(ctx context.Context, target, rng string) (*http.Response, time.Duration, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Host = c.Host
+	if rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	var first time.Time
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotFirstResponseByte: func() { first = time.Now() }}))
+	start := time.Now()
+	res, err := c.client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, 0, err
+	}
+	if first.IsZero() {
+		first = time.Now()
+	}
+	return res, first.Sub(start), nil
+}
+
+// sample reads key from the store and path from the server and holds the
+// server's answer to the store's: the status wanted, the same ETag (for an
+// object read as itself), the same bytes, and a first byte within the
+// bound. An object above sampleWhole is read as one drawn range from both.
+// The first error is the challenger's own (its store): the sample was not
+// taken. The second is the server's: the sample failed.
+func (c *Challenge) sample(ctx context.Context, base, path, key string, want int) (refErr, srvErr error) {
+	ctx, cancel := context.WithTimeout(ctx, sampleTimeout)
+	defer cancel()
+	if key == "" {
+		return errNoObject, nil
+	}
+	head, err := c.Ref.Read(ctx, c.Bucket, key, true, http.Header{})
+	if err != nil {
+		return fmt.Errorf("the store, asked for %s: %w", key, err), nil
+	}
+	head.Body.Close()
+	if head.Status == http.StatusNotFound {
+		return errNoObject, nil
+	}
+	if head.Status != http.StatusOK {
+		return fmt.Errorf("the store answered %d for %s", head.Status, key), nil
+	}
+	var size uint64
+	_, _ = fmt.Sscan(head.Header.Get("Content-Length"), &size)
+	rng := ""
+	// Only an object read as itself is sampled by range: the index and
+	// error documents are small, and a 404 carries no range.
+	if size > sampleWhole && want == http.StatusOK && path != "/" {
+		off := uint64(draw(int(min(size-sampleRange, 1<<62)))) //nolint:gosec // an object's size
+		rng = fmt.Sprintf("bytes=%d-%d", off, off+sampleRange-1)
+	}
+	cond := http.Header{}
+	if rng != "" {
+		cond.Set("Range", rng)
+	}
+	ref, err := c.Ref.Read(ctx, c.Bucket, key, false, cond)
+	if err != nil {
+		return fmt.Errorf("the store, asked for %s: %w", key, err), nil
+	}
+	defer ref.Body.Close()
+	if ref.Status == http.StatusNotFound {
+		return errNoObject, nil
+	}
+	if (rng == "" && ref.Status != http.StatusOK) || (rng != "" && ref.Status != http.StatusPartialContent) {
+		return fmt.Errorf("the store answered %d for %s", ref.Status, key), nil
+	}
+	rh := sha256.New()
+	n, err := io.Copy(rh, ref.Body)
+	if err != nil {
+		return fmt.Errorf("the store, reading %s: %w", key, err), nil
+	}
+
+	res, took, err := c.get(ctx, base+path, rng)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if rng != "" {
+		want = http.StatusPartialContent
+	}
+	if res.StatusCode != want {
+		return nil, fmt.Errorf("status %d, want %d", res.StatusCode, want)
+	}
+	if took > c.FirstByte {
+		return nil, fmt.Errorf("the first byte took %d ms, over the bound of %d", took.Milliseconds(), c.FirstByte.Milliseconds())
+	}
+	// A validator is the object's own: an error document answered with
+	// 404 is held to its bytes only.
+	if want != http.StatusNotFound {
+		if got, exp := res.Header.Get("ETag"), ref.Header.Get("ETag"); exp != "" && strings.TrimPrefix(got, "W/") != exp {
+			return nil, fmt.Errorf("ETag %s, want %s", got, exp)
+		}
+	}
+	sh := sha256.New()
+	m, err := io.Copy(sh, io.LimitReader(res.Body, n+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading the answer: %w", err)
+	}
+	if m != n || !strings.EqualFold(hex.EncodeToString(sh.Sum(nil)), hex.EncodeToString(rh.Sum(nil))) {
+		return nil, fmt.Errorf("the bytes are not the object's (%d read, %d expected)", m, n)
+	}
+	return nil, nil
+}

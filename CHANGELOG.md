@@ -14,6 +14,29 @@ until 1.0, a minor release may change the configuration.
   reads from 11,300 to 18,600 (a full 10 Gb/s link). `store.gateway_s3`
   also serves that gateway's S3 face. The S3 form (`store.endpoint`) is
   unchanged.
+- The hosting race, the publisher's side: `bweb race open`, `run`, `show`
+  and `reclaim`. A race mints hosting terms beside a hosting output, finds
+  the servers advertising the site at every engine it is given, ranks them
+  by first sight, challenges each in rank order with ordinary reads held to
+  the publisher's own gateway, publishes an outcome record for each
+  challenge, and pays the first `K` that pass by rank in one transaction
+  (`docs/spec.md` section 7, `docs/configuration.md`).
+- A serving node is paid without being told: it watches the hosting output
+  of each open race of the sites it advertises and takes its payment from
+  the spend into its wallet.
+- `publisher.challenge_private`, for a test network whose servers are at
+  private addresses.
+- `siterec.TermsCommitment`, `ReadAd` and `ReadTerms`.
+
+### Specified
+
+- A race's commitment, `SHA-256("bweb terms v1" || terms txid || terms
+  output index)`, which the tie key and each payee's derivation are bound
+  to; first sight as the block of a renewal chain's first advertisement,
+  read from the chain; what a passed challenge proves and does not;
+  the reads of a serving challenge; the settlement's outputs. A paid host
+  finds its output from the spend: the draft's remittance to each payee is
+  left for later.
 
 ### Changed
 
