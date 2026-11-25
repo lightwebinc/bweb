@@ -851,6 +851,9 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 		if err != nil {
 			return fmt.Errorf("challenging %s at %s: %w", short(c.Host), c.URL, err)
 		}
+		if len(res.Unread) > 0 {
+			r.Logf("race %s: the store lists and could not serve %d object(s), not sampled (the first: %s)", id, len(res.Unread), res.Unread[0])
+		}
 		c.Samples, c.Passed, c.At, c.Why, c.Outcome, c.OutcomeTaken = res.Samples, res.Passed, r.Now().Unix(), "", "", nil
 		c.Status = CandFailed
 		if res.Pass() {

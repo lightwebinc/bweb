@@ -82,6 +82,9 @@ type Result struct {
 	Passed  int
 	// Failures says why each failed sample failed, the path first.
 	Failures []string
+	// Unread are keys the challenger's own store listed and could not
+	// serve: no sample was made of them.
+	Unread []string
 }
 
 // Pass is the verdict: every sample passed, and at least one was taken.
@@ -266,9 +269,29 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 			return res, refErr
 		}
 	}
+	// An object the challenger's own store lists and cannot serve now (its
+	// providers are away) is no sample: another key is drawn in its place,
+	// a bounded number of times, so one such object does not stop a race.
+	// A store that serves nothing still ends the challenge unjudged, and so
+	// does one whose failures used up the challenge's time. The index and
+	// error documents above are not drawn around: without them the
+	// directory and absent-key reads have nothing to be held to.
+	redraws := 2*n + 4
+	// unjudged is the challenge's time run out after the store's own
+	// failures took some of it: the server is not failed for reads its
+	// challenger had no time left to make.
+	unjudged := func() error {
+		if len(res.Unread) == 0 || ctx.Err() == nil || outer.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("the store could not serve %d listed object(s) (the first: %s) and the challenge's time ran out", len(res.Unread), res.Unread[0])
+	}
 	for i := 0; i < n; i++ {
 		if outer.Err() != nil {
 			return res, outer.Err()
+		}
+		if err := unjudged(); err != nil {
+			return res, err
 		}
 		if spent(n - i) {
 			return res, nil
@@ -282,10 +305,16 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 				// not a sample.
 				continue
 			}
-			if spent(n - i) {
-				return res, nil
+			res.Unread = append(res.Unread, k.Key)
+			if err := unjudged(); err != nil {
+				return res, err
 			}
-			return res, refErr
+			if redraws == 0 {
+				return res, fmt.Errorf("%d draws met an object the store could not serve: %w", len(res.Unread), refErr)
+			}
+			redraws--
+			i--
+			continue
 		}
 		note(path, srvErr)
 	}
