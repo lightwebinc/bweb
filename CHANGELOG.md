@@ -10,6 +10,7 @@ until 1.0, a minor release may change the configuration.
 - bstore v0.34.2. A gateway before it refuses a bucket's reads while the
   bucket's next token waits for its block; the operations guide says so.
 - The quickstart runs bstore 0.34.2 with `read_memory_ms` 1000.
+- The NGINX example serves HTTP/3; both front examples are checked over it.
 
 ### Fixed
 

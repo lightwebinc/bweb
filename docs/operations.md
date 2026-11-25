@@ -114,7 +114,7 @@ the `Host` header through unchanged.
 | Front | Example |
 | --- | --- |
 | Caddy | [examples/caddy/Caddyfile](../examples/caddy/Caddyfile): automatic TLS, compression, health checks |
-| NGINX | [examples/nginx/bweb.conf](../examples/nginx/bweb.conf): TLS, a cache keyed on `Host` and path, `ETag` revalidation |
+| NGINX | [examples/nginx/bweb.conf](../examples/nginx/bweb.conf): TLS, HTTP/3, a cache keyed on `Host` and path, `ETag` revalidation |
 
 A cache in front is safe: every object's `ETag` is its content hash, so a
 revalidation is exact, and a new site version is a new hash.
@@ -124,7 +124,8 @@ names and checked against the same requests sent straight to `bweb`: the
 certificate, TLS 1.3 and 1.2, HTTP/1.1 and HTTP/2, a site chosen by name,
 the `404` page, `ETag` and `304`, ranges, `HEAD`, a 16 MiB object whole,
 compression, the site's header rules, a refused `POST`, the NGINX cache
-and the redirect to `https`. HTTP/3 was not tested. A front on the node's
+and the redirect to `https`. The same checks pass over HTTP/3 through
+both (Caddy serves it by default; the NGINX example turns it on). A front on the node's
 own host shares its CPU: through Caddy the node above served 17,200 small
 answers a second against 29,300 plain, and 990 MB/s against 1,230 for
 1 MiB objects.
