@@ -1,0 +1,34 @@
+{
+  "listen": "0.0.0.0:8480",
+  "store": {
+    "gateway": "/etc/bstore/gateway.json",
+    "gateway_s3": true
+  },
+  "deny_file": "/etc/bweb/deny.txt",
+  "sites": [
+    {
+      "id": "SITE_ID",
+      "hosts": [
+        "site.example"
+      ],
+      "bucket": "BUCKET",
+      "index": "index.html",
+      "error": "404.html",
+      "public": true,
+      "headers": [
+        {
+          "prefix": "/assets/",
+          "set": {
+            "Cache-Control": "public, max-age=3600"
+          }
+        },
+        {
+          "suffix": ".html",
+          "set": {
+            "Cache-Control": "no-cache"
+          }
+        }
+      ]
+    }
+  ]
+}

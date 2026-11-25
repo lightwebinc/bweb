@@ -1,0 +1,93 @@
+package web
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/lightwebinc/bstore/gateway"
+)
+
+// GatewayStore reads from a bstore gateway running in this process: the
+// gateway `bstore s3d run` runs, opened from the same configuration file,
+// read by a call. Every check an S3 read makes is made; the signature, the
+// HTTP exchange and a second process are not.
+type GatewayStore struct {
+	g *gateway.Gateway
+	*limiter
+}
+
+// NewGatewayStore opens the gateway whose configuration c names. The
+// identities that configuration names must exist (`bstore s3d init`), and
+// no other process may run it.
+func NewGatewayStore(ctx context.Context, c StoreConfig, logf func(string, ...any)) (*GatewayStore, error) {
+	g, err := gateway.Open(ctx, c.Gateway, gateway.Options{Logf: logf, LockWait: time.Minute, S3: c.GatewayS3})
+	if err != nil {
+		return nil, fmt.Errorf("store: gateway %s: %w", c.Gateway, err)
+	}
+	return &GatewayStore{g: g, limiter: newLimiter(c)}, nil
+}
+
+// Buckets are the S3 names of the buckets the gateway serves.
+func (s *GatewayStore) Buckets() []string { return s.g.Buckets() }
+
+// Close stops the gateway.
+func (s *GatewayStore) Close() error { return s.g.Close() }
+
+func (s *GatewayStore) Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error) {
+	return s.limited(ctx, func() (*Answer, error) {
+		ga, err := s.g.Read(ctx, bucket, key, head, cond)
+		if err != nil {
+			if errors.Is(err, gateway.ErrShed) {
+				return nil, fmt.Errorf("%w: %w", ErrSlowDown, err)
+			}
+			return nil, fmt.Errorf("store: %w", err)
+		}
+		a := &Answer{Status: ga.Status, Header: ga.Header, Body: &gatewayBody{a: ga}}
+		if ga.Root != ([32]byte{}) {
+			a.Root = hex.EncodeToString(ga.Root[:])
+		}
+		return a, nil
+	})
+}
+
+// gatewayBody is a gateway answer's body. The server writes it with
+// WriteTo; Read is there for a caller that wants a reader, through a pipe.
+type gatewayBody struct {
+	a    *gateway.Answer
+	pr   *io.PipeReader
+	done chan struct{}
+}
+
+func (b *gatewayBody) WriteTo(w io.Writer) (int64, error) {
+	n, err := b.a.WriteTo(w)
+	if err != nil && errors.Is(err, gateway.ErrShed) {
+		err = fmt.Errorf("%w: %w", ErrSlowDown, err)
+	}
+	return n, err
+}
+
+func (b *gatewayBody) Read(p []byte) (int, error) {
+	if b.pr == nil {
+		pr, pw := io.Pipe()
+		b.pr, b.done = pr, make(chan struct{})
+		go func() {
+			defer close(b.done)
+			_, err := b.WriteTo(pw)
+			pw.CloseWithError(err)
+		}()
+	}
+	return b.pr.Read(p)
+}
+
+func (b *gatewayBody) Close() error {
+	if b.pr != nil {
+		b.pr.Close()
+		<-b.done
+	}
+	return b.a.Close()
+}

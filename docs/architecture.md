@@ -22,9 +22,11 @@ A web node is two processes on one host:
 | bstore gateway (`bstore s3d`) | loopback | verifies every answer against the token chain and every byte against its hash; serves from its own store first, then from advertising providers; keeps what it fetched |
 | `bweb` | the front server's upstream | maps a request to a site and a key; reads through the gateway; answers `GET` and `HEAD` |
 
-They speak S3 (Signature Version 4, path style) over loopback. A native read
-path, with bstore's reader as a library inside `bweb`, is planned
-([roadmap.md](roadmap.md)).
+They are one process or two. With `store.gateway`, `bweb` opens the
+gateway in its own process (bstore's `gateway` package) and a read is a
+call. With `store.endpoint` the gateway is `bstore s3d run` beside it and
+they speak S3 (Signature Version 4, path style) over loopback. The checks
+are the same code either way; the diagrams below show the S3 form.
 
 ## A read
 

@@ -54,7 +54,9 @@ block times.
 1. **Small reads: CPU, in the proofs.** Each read proves its key against the
    bucket's latest token again at the hosts. A token does not change between
    anchors, so keeping a key's proof until the next one is the next gain,
-   together with a read path without S3 ([roadmap.md](roadmap.md)).
+   together with a read path without S3. Both are built since these
+   numbers were taken ([operations.md](operations.md#1-the-gateway) has
+   the later ones).
 2. **Mid-size reads: CPU and memory bandwidth** for hashing and copying, on an
    8-core host.
 3. **Large reads: the link.** One 10G member was full at 1,230 MB/s.

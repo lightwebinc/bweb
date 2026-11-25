@@ -30,7 +30,7 @@ flowchart LR
 | --- | --- | --- |
 | A reading gateway that starts as a reader only | today it needs a provider or facade configured to start | to do |
 | Keep a key's proof until the next token | the cost of a small read was the proof at the hosts | done: bstore 0.34.0, the gateway's `read_memory_ms` |
-| The native read path | bstore's reader as a library inside `bweb`: one process, no S3 hop, no replay memory per key | measured: with proofs remembered, the S3 hop (signing, an HTTP exchange, the copies) is a node's largest cost, more than half its CPU at 29,000 small reads a second. Worth building |
+| The native read path | bstore's gateway inside `bweb`: one process, a read is a call | done: `store.gateway` (bstore 0.35.0's `gateway` package). A node answers nearly three times as many small requests |
 | Sites on demand | a node asks the hosts for a site's topics when its record names the node, with no configuration change; the engine side of this is built | next after step 2 |
 | Dynamic naming (bdns) | names bound to sites verifiably, and addresses that follow nodes | its own design, later |
 | Paid reads | x402 and BSV payments for content and for serving | after the first iteration |

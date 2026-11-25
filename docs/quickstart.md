@@ -21,7 +21,7 @@ examples/quickstart/quickstart.sh down       # tear down a kept run
 | --- | --- | --- |
 | `WEB_PORT` | `8480` | where `bweb` answers, on `127.0.0.1` |
 | `BSTORE_S3_PORT` | `9000` | where the bstore gateway answers, on `127.0.0.1` |
-| `BSTORE_VERSION` | `0.34.2` | the bstore release the sandbox runs |
+| `BSTORE_VERSION` | `0.35.0` | the bstore release the sandbox runs |
 | `WORK` | `~/.cache/bweb-quickstart` | the run's files |
 
 ## What it builds
@@ -86,6 +86,14 @@ gateway.
 
 It also checks that the `ETag` is the SHA-256 of `index.html`: the hash the
 gateway held the bytes to before it served them.
+
+**5. The gateway inside `bweb`.** The sandbox's gateway is stopped, and `bweb`
+is started again with [examples/quickstart/bweb-gateway.json](../examples/quickstart/bweb-gateway.json),
+whose `store.gateway` names a gateway configuration on the same data
+directory. `bweb` opens the gateway in its own process and reads it by a
+call; the checks of step 4 are made again and answer the same. With
+`store.gateway_s3` the same process still answers S3 on port 9000, so a
+kept run (`KEEP=1`) is one process that serves the site and takes its puts.
 
 ## Try it yourself
 
