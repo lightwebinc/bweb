@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/bsv-blockchain/go-sdk v1.7.8
 	github.com/lightwebinc/bcommon v0.40.0
-	github.com/lightwebinc/bstore v0.34.1
+	github.com/lightwebinc/bstore v0.34.2
 	github.com/prometheus/client_golang v1.25.0
 )
 
