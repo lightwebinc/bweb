@@ -5,6 +5,13 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.5.1 - 2026-11-25
+
+### Changed
+
+- The image is built on the current distroless static base (digest
+  update). No code change.
+
 ## 0.5.0 - 2026-11-25
 
 ### Added
