@@ -15,7 +15,7 @@
 # first time (images and 100 blocks of a local chain).
 set -euo pipefail
 
-BSTORE_VERSION=${BSTORE_VERSION:-0.32.0}   # the bstore release the sandbox runs
+BSTORE_VERSION=${BSTORE_VERSION:-0.34.2}   # the bstore release the sandbox runs
 WEB_PORT=${WEB_PORT:-8480}                 # where bweb answers
 export BSTORE_S3_PORT=${BSTORE_S3_PORT:-9000}
 project=bweb-quickstart
@@ -60,7 +60,7 @@ step "1. the bstore sandbox (bstore $BSTORE_VERSION)"
 curl -fsSL "https://raw.githubusercontent.com/lightwebinc/bstore/v$BSTORE_VERSION/deploy/quickstart/compose.yaml" -o compose.yaml
 # A web node's gateway keeps what its reads fetch, and its read bounds are
 # raised from the defaults a writing client needs (docs/operations.md).
-sed -i.bak 's|        "entry_tree": 8|        "entry_tree": 8,\n        "keep_fetched": true,\n        "limits": {"requests_per_sec": 5000, "burst": 10000, "reads": 64}|' compose.yaml
+sed -i.bak 's|        "entry_tree": 8|        "entry_tree": 8,\n        "keep_fetched": true,\n        "read_memory_ms": 1000,\n        "limits": {"requests_per_sec": 5000, "burst": 10000, "reads": 64}|' compose.yaml
 grep -q '"keep_fetched": true' compose.yaml || die "the sandbox's gateway configuration has changed shape; update this script"
 bs() { dc run --rm -T bstore "$@"; }
 prov() { local p=$1; shift; dc run --rm -T --no-deps "$p" "$@"; }

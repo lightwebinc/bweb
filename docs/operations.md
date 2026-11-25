@@ -33,9 +33,9 @@ until that token is in a block.
 | `limits.reads` | at least `store.max_reads` in `bweb` plus other clients | reads in flight the gateway takes before shedding |
 | `providers` or `facade` | at least one | the gateway does not yet start as a reader only without one ([roadmap.md](roadmap.md)) |
 
-The gateway remembers request signatures against replay for fifteen minutes,
-`requests_per_sec` x 900 of them per key, so a high request bound costs it
-memory: about 60 bytes a request, 1 GB at a steady 19,000 reads a second.
+A high read bound costs the gateway no memory. It remembers the signatures
+of writes against replay, never of reads: a reading gateway held 50 MB
+through 3.6 million reads in a test.
 
 What one node served in a test, to size by. The host has 8 cores (16
 threads) and two 10 Gb/s links; `bweb`, the gateway and its store (in
