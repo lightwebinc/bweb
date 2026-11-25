@@ -380,7 +380,7 @@ served either. Working with it: [operations.md](operations.md#5-the-deny-list).
 | --- | --- |
 | no `listen` | the server has nowhere to answer |
 | neither `store.gateway` nor `store.endpoint` with its `access_key` and secret; or both | it cannot read, or it is told two places to read |
-| `store.gateway` naming a configuration that does not load, an identity that was not made (`bstore s3d init`), or a gateway that does not name a configured site's bucket | the gateway in the process would not start, or could not serve the site |
+| `store.gateway` naming a configuration that does not load, an identity that was not made (`bstore s3d init`), or a gateway that does not name a configured site's bucket | the gateway in the process would not start, or could not serve the site. A site read from its record is not checked at start: if the gateway does not name its bucket, its reads answer `503` and the log says `no such bucket` |
 | a `secret_file` or `deny_file` that cannot be read | the server would run without its key or its refusals |
 | a negative `max_reads` or `read_wait_ms` | they are bounds |
 | a site without `id`, `bucket` or a host | it cannot be addressed |

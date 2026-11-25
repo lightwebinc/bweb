@@ -127,6 +127,14 @@ func (b *slotBody) Close() error {
 	return err
 }
 
+// slotWriterBody is a slotBody over a body that writes itself: the wrapper
+// must not hide that, or the server would read it through a pipe and send
+// its status before the store had a first byte.
+type slotWriterBody struct {
+	slotBody
+	io.WriterTo
+}
+
 func (s *S3Store) Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error) {
 	return s.limited(ctx, func() (*Answer, error) { return s.read(ctx, bucket, key, head, cond) })
 }
@@ -168,7 +176,11 @@ func (s *limiter) limited(ctx context.Context, read func() (*Answer, error)) (*A
 		result = "not_found"
 	}
 	s.metrics.storeRead(result, got.Sub(asked), time.Since(got))
-	a.Body = &slotBody{a.Body, release}
+	if wt, ok := a.Body.(io.WriterTo); ok {
+		a.Body = &slotWriterBody{slotBody{a.Body, release}, wt}
+	} else {
+		a.Body = &slotBody{a.Body, release}
+	}
 	return a, nil
 }
 

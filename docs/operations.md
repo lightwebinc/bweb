@@ -40,7 +40,7 @@ the gateway's `metrics_listen` is served by `bweb`'s process.
 | `keep_fetched` | `true` | an object fetched from a provider is kept, and served from the node's store from the next read on |
 | `read_memory_ms` | `1000` (bstore 0.34.0 and later) | the gateway remembers what a key was proven to name while the bucket's token is unchanged, and asks a host again at most this often. Without it every read asks a host and verifies the answer, which was most of a node's work. A site's new content is served at most this much later |
 | `store_bytes` | what the node can give its store | bounds what is kept |
-| `limits.requests_per_sec`, `limits.burst` | the node's peak reads a second. bstore's default is 500 | every reader shares `bweb`'s one key; past the bound the gateway answers `503 SlowDown` |
+| `limits.requests_per_sec`, `limits.burst` | beside `bweb` only: the node's peak reads a second. bstore's default is 500 | every reader shares `bweb`'s one key; past the bound the gateway answers `503 SlowDown`. Inside `bweb` there is no key and no such bound |
 | `limits.reads` | at least `store.max_reads` in `bweb` plus other clients | reads in flight the gateway takes before shedding |
 | `providers` or `facade` | at least one | the gateway does not yet start as a reader only without one ([roadmap.md](roadmap.md)) |
 
@@ -195,7 +195,7 @@ with the Go runtime's and the process's own (`go_*`, `process_*`).
 | `bweb_store_slots`, `bweb_store_slots_in_use` | the bound on reads in flight to the gateway (`store.max_reads`) and how many are in flight. In use at the bound is saturation |
 | `bweb_store_slot_wait_seconds` | the wait for a read slot. Anything above the first bucket means readers queue behind `store.max_reads` |
 | `bweb_store_reads_total{result}` | reads of the gateway: `ok`, `not_found`, `busy` (no slot within `store.read_wait_ms`), `slow_down` (the gateway shed it), `canceled`, `error`. More than the requests: a missing path costs a read for its directory and one for the error document |
-| `bweb_store_read_seconds` | a read from its slot to the gateway's answer headers |
+| `bweb_store_read_seconds` | a read from its slot to the gateway's answer headers (beside) or to the key proven and the object opened (inside) |
 | `bweb_record_polls_total{result}`, `bweb_record_sites_served` | reads of site records from the engine, and how many record sites are served |
 | `bweb_advertisements_total{event}` | advertisements `minted`, `mined`, `published`, `dropped` |
 | `bweb_wallet_satoshis`, `bweb_wallet_outputs` | the host wallet's coin |
@@ -219,7 +219,7 @@ get 20 seconds to finish. Read the [changelog](../CHANGELOG.md) first: until
 | Symptom | Likely cause | Check |
 | --- | --- | --- |
 | Every request `404` | the `Host` is not in any site's `hosts`, or the site is not `public` | `curl -H 'Host: <name>' ...`; the start line's site count |
-| `503` with `Retry-After: 1` under load | the gateway's `limits.requests_per_sec` or `limits.reads`, or `bweb`'s `max_reads` | the gateway's log names the bound in its `SlowDown` answer |
+| `503` with `Retry-After: 1` under load | the gateway's `limits.reads`, its `limits.requests_per_sec` (beside `bweb` only), or `bweb`'s `max_reads` | the gateway's log names the bound in its `SlowDown` answer; `bweb`'s log line carries it too |
 | `503` with `Retry-After: 5` | the gateway refused the object, is down, or refused `bweb`'s request (a wrong access key or secret answers `403`, which ends here too) | `bweb`'s log names the store's status; the gateway's log for the key |
 | `503` "No provider served the object's bytes" right after a publish | the token was mined before the providers' advertisements; the node does not hold the bytes yet | wait one block; a node that is also a provider holds them already |
 | `503` "The gateway's header source did not answer" | the gateway's header source (a bridge or a header service) is unreachable or overloaded | the gateway's `headers` setting; its log |

@@ -35,13 +35,20 @@ func (b *writerBody) Close() error { b.closed++; return nil }
 
 // bodyStore answers every read of index.html with one body, and 404
 // otherwise.
-type bodyStore struct{ body *writerBody }
+// It reads in a slot, as the gateway store does: the slot's wrapper is part
+// of what the server is given.
+type bodyStore struct {
+	body *writerBody
+	*limiter
+}
 
-func (s bodyStore) Read(_ context.Context, _, key string, head bool, _ http.Header) (*Answer, error) {
-	if key != "index.html" {
-		return &Answer{Status: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
-	}
-	return &Answer{Status: 200, Header: http.Header{"Content-Type": {"text/html"}, "Etag": {`"e"`}}, Body: s.body}, nil
+func (s bodyStore) Read(ctx context.Context, _, key string, head bool, _ http.Header) (*Answer, error) {
+	return s.limited(ctx, func() (*Answer, error) {
+		if key != "index.html" {
+			return &Answer{Status: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		return &Answer{Status: 200, Header: http.Header{"Content-Type": {"text/html"}, "Etag": {`"e"`}}, Body: s.body}, nil
+	})
 }
 
 func bodyServer(t *testing.T, b *writerBody) *Server {
@@ -55,7 +62,7 @@ func bodyServer(t *testing.T, b *writerBody) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(cfg, bodyStore{b}, d)
+	s := NewServer(cfg, bodyStore{b, newLimiter(StoreConfig{MaxReads: 1, ReadWaitMS: 50})}, d)
 	s.logf = t.Logf
 	return s
 }
@@ -146,6 +153,34 @@ func TestStoreConfigGatewayOrEndpoint(t *testing.T) {
 		if (&Config{Listen: ":1", Store: st, Sites: site}).check() == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A body that writes itself still does once it holds a slot, and one that
+// does not is not made to: the server picks its path by this.
+func TestSlotKeepsABodysWriter(t *testing.T) {
+	l := newLimiter(StoreConfig{MaxReads: 2})
+	w, err := l.limited(context.Background(), func() (*Answer, error) { return &Answer{Status: 200, Body: &writerBody{parts: []string{"x"}}}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.Body.(io.WriterTo); !ok {
+		t.Fatal("the slot hid the body's WriteTo")
+	}
+	// A LimitReader only reads (NopCloser passes a strings.Reader's WriteTo on).
+	r, err := l.limited(context.Background(), func() (*Answer, error) {
+		return &Answer{Status: 200, Body: io.NopCloser(io.LimitReader(strings.NewReader("x"), 1))}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Body.(io.WriterTo); ok {
+		t.Fatal("a body that only reads was given a WriteTo")
+	}
+	w.Body.Close()
+	r.Body.Close()
+	if len(l.slots) != 0 {
+		t.Fatalf("%d slot(s) still held", len(l.slots))
 	}
 }
 
