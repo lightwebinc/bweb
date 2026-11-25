@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -990,7 +991,8 @@ func TestChallenge(t *testing.T) {
 		}
 	}
 	st.bad = map[string]bool{unreadable: true}
-	for range 5 {
+	met := 0
+	for range 200 {
 		res := run(ch, &server{objs: objs, wantHos: "www.example.com"})
 		if !res.Pass() || res.Samples != 12 {
 			t.Fatalf("one unreadable object: %+v", res)
@@ -1000,6 +1002,28 @@ func TestChallenge(t *testing.T) {
 				t.Fatalf("%s was left unread, the unreadable one is %s", k, unreadable)
 			}
 		}
+		if met += len(res.Unread); met > 0 {
+			break
+		}
+	}
+	if met == 0 {
+		t.Fatal("the unreadable object was never drawn in 200 challenges")
+	}
+	// Every drawn object unreadable: the draws run out and there is no
+	// verdict, and the error says how many draws were lost.
+	st.bad = map[string]bool{}
+	for k := range objs {
+		if k != "index.html" && k != "404.html" {
+			st.bad[k] = true
+		}
+	}
+	only := &Challenge{Ref: st, Bucket: "docs", Host: "www.example.com", Index: "index.html", Error: "404.html", Samples: 12, FirstByte: 2 * time.Second, Private: true}
+	if err := only.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	only.keys = slices.DeleteFunc(only.keys, func(o web.Object) bool { return !st.bad[o.Key] })
+	if res, err := only.Run(ctx, r.serve(&server{objs: objs, wantHos: "www.example.com"})); err == nil || !strings.Contains(err.Error(), "draws met an object") {
+		t.Fatalf("a store that serves no drawn object gave a verdict: %+v, %v", res, err)
 	}
 	st.bad = nil
 	// A site with no error document: an absent key is a plain 404.
