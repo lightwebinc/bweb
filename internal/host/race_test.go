@@ -52,6 +52,7 @@ func siteContent() content {
 type store struct {
 	objs content
 	fail bool
+	bad  map[string]bool // keys listed and not served
 }
 
 func (s *store) List(_ context.Context, _, after string) ([]web.Object, bool, error) {
@@ -77,7 +78,7 @@ func (s *store) List(_ context.Context, _, after string) ([]web.Object, bool, er
 }
 
 func (s *store) Read(_ context.Context, _, key string, head bool, cond http.Header) (*web.Answer, error) {
-	if s.fail {
+	if s.fail || s.bad[key] {
 		return nil, errors.New("store down")
 	}
 	b, ok := s.objs[key]
@@ -979,6 +980,28 @@ func TestChallenge(t *testing.T) {
 		t.Error("a store that is down gave a verdict")
 	}
 	st.fail = false
+	// One object the store lists and cannot serve is drawn around: the
+	// server is still judged on twelve reads, none of that object.
+	var unreadable string
+	for k := range objs {
+		if k != "index.html" && k != "404.html" {
+			unreadable = k
+			break
+		}
+	}
+	st.bad = map[string]bool{unreadable: true}
+	for range 5 {
+		res := run(ch, &server{objs: objs, wantHos: "www.example.com"})
+		if !res.Pass() || res.Samples != 12 {
+			t.Fatalf("one unreadable object: %+v", res)
+		}
+		for _, k := range res.Unread {
+			if k != unreadable {
+				t.Fatalf("%s was left unread, the unreadable one is %s", k, unreadable)
+			}
+		}
+	}
+	st.bad = nil
 	// A site with no error document: an absent key is a plain 404.
 	none := newCh()
 	none.Error = ""

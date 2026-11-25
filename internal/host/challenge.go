@@ -82,6 +82,9 @@ type Result struct {
 	Passed  int
 	// Failures says why each failed sample failed, the path first.
 	Failures []string
+	// Unread are keys the challenger's own store listed and could not
+	// serve: no sample was made of them.
+	Unread []string
 }
 
 // Pass is the verdict: every sample passed, and at least one was taken.
@@ -266,6 +269,11 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 			return res, refErr
 		}
 	}
+	// An object the challenger's own store lists and cannot serve now (its
+	// providers are away) is no sample: another key is drawn in its place,
+	// a bounded number of times, so one such object does not stop a race.
+	// A store that serves nothing still ends the challenge unjudged.
+	redraws := 2*n + 4
 	for i := 0; i < n; i++ {
 		if outer.Err() != nil {
 			return res, outer.Err()
@@ -285,7 +293,13 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 			if spent(n - i) {
 				return res, nil
 			}
-			return res, refErr
+			if redraws == 0 {
+				return res, refErr
+			}
+			redraws--
+			res.Unread = append(res.Unread, k.Key)
+			i--
+			continue
 		}
 		note(path, srvErr)
 	}

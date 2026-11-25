@@ -253,7 +253,9 @@ passes when:
 
 The challenger's reference is a bstore reader that proves what it answers:
 for a publisher, its own gateway. A read the challenger itself could not
-judge (its own store did not answer) is not a failed read. A URL whose
+judge (its own store did not answer) is not a failed read: another key
+is drawn in its place, and a store that serves nothing ends the challenge
+with no verdict. A URL whose
 address is loopback, private, link-local, shared (100.64.0.0/10), reserved
 for protocols or benchmarking (192.0.0.0/24, 198.18.0.0/15) or NAT64
 (64:ff9b::/96) fails unread unless the challenger allows it.

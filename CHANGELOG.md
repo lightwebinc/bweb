@@ -24,6 +24,9 @@ until 1.0, a minor release may change the configuration.
 - A serving node is paid without being told: it watches the hosting output
   of each open race of the sites it advertises and takes its payment from
   the spend into its wallet.
+- A challenge draws another key in place of an object the publisher's own
+  gateway lists and cannot serve at the moment, and says so, where it
+  stopped the race.
 - `publisher.challenge_private`, for a test network whose servers are at
   private addresses.
 - `siterec.TermsCommitment`, `ReadAd` and `ReadTerms`.
