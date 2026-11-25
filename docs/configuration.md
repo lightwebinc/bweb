@@ -58,17 +58,25 @@ More in [examples/config](../examples/config).
 
 ## Store
 
-The S3 endpoint `bweb` reads from: the node's own bstore gateway. Path style,
-Signature Version 4.
+Where `bweb` reads from: the node's own bstore gateway. It runs inside
+`bweb` (`store.gateway`), or beside it as a process of its own that `bweb`
+reads over S3 (`store.endpoint` and its key; path style, Signature Version
+4). Give one or the other.
+
+```json
+"store": {"gateway": "/etc/bstore/s3d.json"}
+```
 
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `store.endpoint` | yes | | `http://127.0.0.1:9000` and the like: scheme, host and port, no path |
+| `store.gateway` | this, or the endpoint | | the path of a bstore gateway configuration ([operations.md](operations.md#1-the-gateway)). `bweb` opens that gateway in its own process and reads it by a call: every check a read makes is the same, and a node answers nearly three times as many small requests. Do not also run `bstore s3d run` on that configuration: it and its data directory belong to one process at a time |
+| `store.gateway_s3` | no | `false` | also serve that gateway's S3 face at its own `listen`, for other clients of the node's store |
+| `store.endpoint` | this, or the gateway | | `http://127.0.0.1:9000` and the like: scheme, host and port, no path |
 | `store.region` | no | `us-east-1` | the region the gateway signs with (bstore's `region`) |
-| `store.access_key` | yes | | an access key of the gateway. Give `bweb` a key of its own whose identity the bucket owner has never named a writer: it can then read and never write |
+| `store.access_key` | with the endpoint | | an access key of the gateway. Give `bweb` a key of its own whose identity the bucket owner has never named a writer: it can then read and never write |
 | `store.secret` | one of the two | | the key's secret, inline |
 | `store.secret_file` | one of the two | | a file holding the secret (whitespace trimmed); preferred, mode `0600` |
-| `store.max_reads` | no | `24` | reads in flight to the store at once. Keep it under the gateway's `limits.reads` (32 by default), so a burst waits here instead of being refused there |
+| `store.max_reads` | no | `24` | reads in flight to the store at once, in either form. Keep it under the gateway's `limits.reads` (32 by default), so a burst waits here instead of being refused there |
 | `store.read_wait_ms` | no | `2000` | how long a read waits for one of those slots before it is answered `503` |
 
 ## Sites
@@ -444,7 +452,8 @@ served either. Working with it: [operations.md](operations.md#5-the-deny-list).
 | Refused | Because |
 | --- | --- |
 | no `listen` | the server has nowhere to answer |
-| no `store.endpoint`, `store.access_key` or secret | it cannot read |
+| neither `store.gateway` nor `store.endpoint` with its `access_key` and secret; or both | it cannot read, or it is told two places to read |
+| `store.gateway` naming a configuration that does not load, an identity that was not made (`bstore s3d init`), or a gateway that does not name a configured site's bucket | the gateway in the process would not start, or could not serve the site. A site read from its record is not checked at start: if the gateway does not name its bucket, its reads answer `503` and the log says `no such bucket` |
 | a `secret_file` or `deny_file` that cannot be read | the server would run without its key or its refusals |
 | a negative `max_reads` or `read_wait_ms` | they are bounds |
 | a site without `id`, `bucket` or a host | it cannot be addressed |

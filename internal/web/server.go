@@ -240,14 +240,36 @@ func (s *Server) send(w http.ResponseWriter, site *Site, p string, a *Answer, st
 			}
 		}
 	}
-	w.WriteHeader(status)
 	if head || status == http.StatusNotModified {
+		w.WriteHeader(status)
 		return
 	}
 	// A reader that stops taking bytes must not hold a read of the store
 	// open: each write has writeIdle to be taken, however long the whole
 	// answer runs.
 	rc := http.NewResponseController(w)
+	if wt, ok := a.Body.(io.WriterTo); ok {
+		// The store fetches and checks as it writes, so the status waits
+		// for the first byte: a read that fails before it is answered as a
+		// failed read, not as an object cut short.
+		lw := &lazyWriter{w: w, rc: rc, status: status}
+		_, err := wt.WriteTo(lw)
+		switch {
+		case !lw.started && err != nil && lw.err == nil:
+			clear(h)
+			s.fail(w, err)
+		case !lw.started:
+			w.WriteHeader(status)
+		case lw.err != nil:
+			s.logf("bweb: %s%s: the reader went away or stalled: %v", site.ID, p, lw.err)
+		case err != nil:
+			// Fewer bytes than the Content-Length sent: the connection is
+			// closed, so the reader sees the answer cut short.
+			s.logf("bweb: %s%s: the answer was cut short: %v", site.ID, p, err)
+		}
+		return
+	}
+	w.WriteHeader(status)
 	bp := copyBufs.Get().(*[]byte)
 	defer copyBufs.Put(bp)
 	buf := *bp
@@ -268,6 +290,29 @@ func (s *Server) send(w http.ResponseWriter, site *Site, p string, a *Answer, st
 			return
 		}
 	}
+}
+
+// lazyWriter sends the status before the first byte, and holds each write
+// to writeIdle.
+type lazyWriter struct {
+	w       http.ResponseWriter
+	rc      *http.ResponseController
+	status  int
+	started bool
+	err     error // the reader's side failed
+}
+
+func (l *lazyWriter) Write(p []byte) (int, error) {
+	if !l.started {
+		l.started = true
+		l.w.WriteHeader(l.status)
+	}
+	_ = l.rc.SetWriteDeadline(time.Now().Add(writeIdle))
+	n, err := l.w.Write(p)
+	if err != nil {
+		l.err = err
+	}
+	return n, err
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {

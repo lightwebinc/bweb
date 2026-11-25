@@ -222,9 +222,18 @@ type EngineConfig struct {
 	AskTTLSeconds int `json:"ask_ttl_seconds,omitempty"`
 }
 
-// StoreConfig names an S3 endpoint: the node's bstore gateway.
+// StoreConfig names the node's bstore gateway: one running in this process
+// (Gateway), or the S3 endpoint of one beside it (Endpoint and its key).
 type StoreConfig struct {
-	Endpoint   string `json:"endpoint"` // http://127.0.0.1:9000
+	// Gateway is the path of a bstore gateway configuration (bstore
+	// docs/s3.md). The gateway then runs inside bweb, which reads it by a
+	// call: no S3 endpoint, access key or secret is given, and no
+	// `bstore s3d run` is started for it.
+	Gateway string `json:"gateway,omitempty"`
+	// GatewayS3 also serves that gateway's S3 face at its own `listen`,
+	// for other clients of the node's store.
+	GatewayS3  bool   `json:"gateway_s3,omitempty"`
+	Endpoint   string `json:"endpoint,omitempty"` // http://127.0.0.1:9000
 	Region     string `json:"region"`
 	AccessKey  string `json:"access_key"`
 	Secret     string `json:"secret,omitempty"`
@@ -304,8 +313,17 @@ func (c *Config) check() error {
 		}
 		side[name] = addr
 	}
-	if c.Store.Endpoint == "" || c.Store.AccessKey == "" || c.Store.Secret == "" {
-		return errors.New("store: endpoint, access_key and a secret are required")
+	if c.Store.Gateway != "" {
+		if c.Store.Endpoint != "" || c.Store.AccessKey != "" || c.Store.Secret != "" {
+			return errors.New("store: gateway runs the gateway in this process; endpoint, access_key and the secret belong to a gateway beside it, give one or the other")
+		}
+	} else {
+		if c.Store.GatewayS3 {
+			return errors.New("store: gateway_s3 needs gateway")
+		}
+		if c.Store.Endpoint == "" || c.Store.AccessKey == "" || c.Store.Secret == "" {
+			return errors.New("store: gateway, or endpoint, access_key and a secret, is required")
+		}
 	}
 	if c.Store.Region == "" {
 		c.Store.Region = "us-east-1"
