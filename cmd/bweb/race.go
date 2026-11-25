@@ -88,6 +88,9 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	p.Logf = func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
+	if cfg.Store.Endpoint == "" {
+		return errors.New("bweb race reads the site's content from the publisher's gateway over S3: the store block needs endpoint, access_key and a secret")
+	}
 	store, err := web.NewS3Store(cfg.Store)
 	if err != nil {
 		return err

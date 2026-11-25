@@ -352,8 +352,9 @@ A site's owner pays servers to serve it with a hosting race
 ([spec.md](spec.md) section 7): a bounty for one term, paid to the first
 servers that prove, by ordinary reads, that they serve the site. It is run
 with `bweb race`, from the same `publisher` block, wallet and engines as
-`bweb site`. The `store` block names the publisher's own bstore gateway:
-a challenge compares what a server answers with what that gateway proves.
+`bweb site`. The `store` block names the publisher's own bstore gateway by
+its S3 endpoint and a key that may list and read the site's bucket: a
+challenge compares what a server answers with what that gateway proves.
 
 ```bash
 bweb race open -config bweb.json -site <id> -satoshis 30000 -k 3 -t 1 \
