@@ -55,11 +55,11 @@ second, with the median answer time:
 
 | Object | Connections | Gateway beside `bweb` | Gateway inside `bweb` |
 | --- | --- | --- | --- |
-| 1 KiB | 1 | 3,300 (0.3 ms) | 5,900 (0.2 ms) |
-| 1 KiB | 64 | 27,700 (2.2 ms) | 90,000 (0.5 ms) |
-| 1 KiB | 256 | 29,100 (8.7 ms) | 86,000 (2.3 ms) |
-| 4 KiB page | 64 | 23,600 (2.6 ms) | 72,000 (0.5 ms) |
-| 64 KiB | 64 | 11,200, 735 MB/s (5.5 ms) | 18,600, 1,220 MB/s: one link full (2.9 ms) |
+| 1 KiB | 1 | 3,300 (0.3 ms) | 6,100 (0.2 ms) |
+| 1 KiB | 64 | 27,700 (2.2 ms) | 79,000 (0.5 ms) |
+| 1 KiB | 256 | 29,100 (8.7 ms) | 83,000 (2.3 ms) |
+| 4 KiB page | 64 | 23,600 (2.6 ms) | 63,000 (0.6 ms) |
+| 64 KiB | 64 | 11,200, 735 MB/s (5.5 ms) | 18,600, 1,220 MB/s: one link full (2.6 ms) |
 | 1 MiB and larger | 16 | the links: 1,230 MB/s on one, 1,950 MB/s on two | the same, at about half the CPU |
 
 Small objects are bound by the host's CPU, large ones by its links. Eight

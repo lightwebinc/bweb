@@ -10,7 +10,7 @@ until 1.0, a minor release may change the configuration.
 - `store.gateway`: the node's bstore gateway runs inside `bweb`, opened from
   the gateway's own configuration file, and a read is a call instead of an
   S3 request to a process beside it. Every check is the same code. On one
-  8-core node, small reads went from 28,000 to 90,000 a second and 64 KiB
+  8-core node, small reads went from 28,000 to 79,000 a second and 64 KiB
   reads from 11,300 to 18,600 (a full 10 Gb/s link). `store.gateway_s3`
   also serves that gateway's S3 face. The S3 form (`store.endpoint`) is
   unchanged.
