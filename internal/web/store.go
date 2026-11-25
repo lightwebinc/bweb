@@ -16,9 +16,10 @@ import (
 	"time"
 )
 
-// Store is where the server reads objects. The S3 store reads through the
-// node's bstore gateway, which proves every answer before it gives it; a
-// reader linked in process is the store to come.
+// Store is where the server reads objects: a bstore gateway, which proves
+// every answer before it gives it. The S3 store reads through a gateway
+// beside the server; the gateway store runs the gateway in the server's
+// own process.
 type Store interface {
 	// Read asks for an object. head asks for no body. cond carries the
 	// request's Range and conditional headers. The answer's Status is 200,
@@ -27,7 +28,9 @@ type Store interface {
 }
 
 // Answer is a store's answer to one read. Body is never nil; the caller
-// closes it.
+// closes it. A Body that is an io.WriterTo is written by it: the store
+// fetches and checks as it writes, and an error from it before its first
+// byte means the read failed with nothing sent.
 type Answer struct {
 	Status int
 	Header http.Header // Content-Type, Content-Length, ETag, Last-Modified, Content-Range, Accept-Ranges
@@ -49,13 +52,30 @@ type S3Store struct {
 	secret    string
 	client    *http.Client
 	now       func() time.Time
-	slots     chan struct{}
-	wait      time.Duration
-	metrics   *Metrics
+	*limiter
+}
+
+// limiter bounds a store's reads in flight and counts them: a read holds a
+// slot from its request until its answer's body is closed, and one that
+// finds every slot taken waits for one, a bounded time.
+type limiter struct {
+	slots   chan struct{}
+	wait    time.Duration
+	metrics *Metrics
+}
+
+func newLimiter(c StoreConfig) *limiter {
+	if c.MaxReads <= 0 {
+		c.MaxReads = 24
+	}
+	if c.ReadWaitMS <= 0 {
+		c.ReadWaitMS = 2000
+	}
+	return &limiter{slots: make(chan struct{}, c.MaxReads), wait: time.Duration(c.ReadWaitMS) * time.Millisecond}
 }
 
 // Instrument has the store count its reads in m.
-func (s *S3Store) Instrument(m *Metrics) {
+func (s *limiter) Instrument(m *Metrics) {
 	if m == nil {
 		return
 	}
@@ -86,19 +106,13 @@ func NewS3Store(c StoreConfig) (*S3Store, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("store endpoint %q is not an http or https URL", c.Endpoint)
 	}
-	if c.MaxReads <= 0 {
-		c.MaxReads = 24
-	}
-	if c.ReadWaitMS <= 0 {
-		c.ReadWaitMS = 2000
-	}
 	return &S3Store{endpoint: u, region: c.Region, accessKey: c.AccessKey, secret: c.Secret,
 		// A store that accepts a request and never answers it must not hold
 		// a reader forever.
 		client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		now: time.Now, slots: make(chan struct{}, c.MaxReads), wait: time.Duration(c.ReadWaitMS) * time.Millisecond}, nil
+		now: time.Now, limiter: newLimiter(c)}, nil
 }
 
 // slotBody gives its slot back when the answer's body is closed.
@@ -114,6 +128,11 @@ func (b *slotBody) Close() error {
 }
 
 func (s *S3Store) Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error) {
+	return s.limited(ctx, func() (*Answer, error) { return s.read(ctx, bucket, key, head, cond) })
+}
+
+// limited runs one read in a slot.
+func (s *limiter) limited(ctx context.Context, read func() (*Answer, error)) (*Answer, error) {
 	// A slot is held from the request until the answer's body is closed.
 	asked := time.Now()
 	t := time.NewTimer(s.wait)
@@ -131,7 +150,7 @@ func (s *S3Store) Read(ctx context.Context, bucket, key string, head bool, cond 
 	got := time.Now()
 	var once sync.Once
 	release := func() { once.Do(func() { <-s.slots }) }
-	a, err := s.read(ctx, bucket, key, head, cond)
+	a, err := read()
 	if err != nil {
 		release()
 		result := "error"

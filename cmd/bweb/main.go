@@ -54,9 +54,35 @@ func serve() int {
 	if err != nil {
 		log.Fatalf("bweb: %v", err)
 	}
-	store, err := web.NewS3Store(cfg.Store)
-	if err != nil {
-		log.Fatalf("bweb: %v", err)
+	// The store: the node's bstore gateway, in this process or beside it.
+	var store interface {
+		web.Store
+		Instrument(*web.Metrics)
+	}
+	where := cfg.Store.Endpoint
+	if cfg.Store.Gateway != "" {
+		g, err := web.NewGatewayStore(context.Background(), cfg.Store, log.Printf)
+		if err != nil {
+			log.Fatalf("bweb: %v", err)
+		}
+		// Closed on the way out: the gateway saves what it holds.
+		defer g.Close()
+		served := map[string]bool{}
+		for _, b := range g.Buckets() {
+			served[b] = true
+		}
+		for _, site := range cfg.Sites {
+			if site.Bucket != "" && !served[site.Bucket] {
+				log.Fatalf("bweb: site %s reads bucket %s, which the gateway configuration %s does not name", site.ID, site.Bucket, cfg.Store.Gateway)
+			}
+		}
+		store, where = g, "the gateway in this process ("+cfg.Store.Gateway+")"
+	} else {
+		s, err := web.NewS3Store(cfg.Store)
+		if err != nil {
+			log.Fatalf("bweb: %v", err)
+		}
+		store = s
 	}
 	deny, err := web.OpenDeny(cfg.DenyFile)
 	if err != nil {
@@ -133,7 +159,7 @@ func serve() int {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Printf("bweb %s: %d site(s) on %s, store %s", version, len(cfg.Sites), cfg.Listen, cfg.Store.Endpoint)
+	log.Printf("bweb %s: %d site(s) on %s, store %s", version, len(cfg.Sites), cfg.Listen, where)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("bweb: %v", err)
 		return 1

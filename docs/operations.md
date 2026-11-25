@@ -1,7 +1,10 @@
 # Operations
 
 Running a web node: the bstore gateway and `bweb` on one host, behind the
-operator's own front server.
+operator's own front server. The gateway runs inside `bweb` (`store.gateway`,
+the faster form: one process, the read is a call) or beside it as
+`bstore s3d run`, read over S3 on loopback. The picture shows the second;
+in the first the two boxes are one process and the S3 arrow is gone.
 
 ```mermaid
 flowchart LR
@@ -15,11 +18,19 @@ flowchart LR
 
 ## 1. The gateway
 
-A web node's gateway is a bstore gateway (`bstore s3d run`) that reads. Its
-configuration is bstore's ([bstore docs/s3.md](https://github.com/lightwebinc/bstore/blob/main/docs/s3.md));
-for a web node, set these. Run bstore 0.34.2 or later: an earlier gateway
-refuses a bucket's reads from fifteen seconds after its next token is sent
-until that token is in a block.
+A web node's gateway is a bstore gateway that reads. Its configuration is
+bstore's ([bstore docs/s3.md](https://github.com/lightwebinc/bstore/blob/main/docs/s3.md)),
+one file for either form; for a web node, set these. Beside `bweb`, run
+bstore 0.34.2 or later: an earlier gateway refuses a bucket's reads from
+fifteen seconds after its next token is sent until that token is in a
+block. Inside `bweb` the gateway is the one `bweb` was built with.
+
+To run it inside `bweb`: write the configuration, make its identity once
+(`bstore s3d init -config /etc/bstore/s3d.json`), name the file in
+`store.gateway`, and start only `bweb`, as a user that owns the gateway's
+`data` directory. `listen`, `access_keys` and `limits.requests_per_sec`
+belong to the S3 face and are not used unless `store.gateway_s3` is set;
+the gateway's `metrics_listen` is served by `bweb`'s process.
 
 | Setting | For a web node | Why |
 | --- | --- | --- |
@@ -39,16 +50,17 @@ through 3.6 million reads in a test.
 
 What one node served in a test, to size by. The host has 8 cores (16
 threads) and two 10 Gb/s links; `bweb`, the gateway and its store (in
-memory) share it; one site, objects already held, plain HTTP.
+memory) share it; one site, objects already held, plain HTTP. Reads a
+second, with the median answer time:
 
-| Object | Connections | Reads a second | Median |
+| Object | Connections | Gateway beside `bweb` | Gateway inside `bweb` |
 | --- | --- | --- | --- |
-| 1 KiB | 1 | 3,300 | 0.3 ms |
-| 1 KiB | 64 | 27,700 | 2.2 ms |
-| 1 KiB | 256 | 29,100 | 8.7 ms |
-| 4 KiB page | 64 | 23,600 | 2.6 ms |
-| 64 KiB | 64 | 11,200 (735 MB/s) | 5.5 ms |
-| 1 MiB and larger | 16 | the links: 1,230 MB/s on one, 1,950 MB/s on two |  |
+| 1 KiB | 1 | 3,300 (0.3 ms) | 5,900 (0.2 ms) |
+| 1 KiB | 64 | 27,700 (2.2 ms) | 90,000 (0.5 ms) |
+| 1 KiB | 256 | 29,100 (8.7 ms) | 86,000 (2.3 ms) |
+| 4 KiB page | 64 | 23,600 (2.6 ms) | 72,000 (0.5 ms) |
+| 64 KiB | 64 | 11,200, 735 MB/s (5.5 ms) | 18,600, 1,220 MB/s: one link full (2.9 ms) |
+| 1 MiB and larger | 16 | the links: 1,230 MB/s on one, 1,950 MB/s on two | the same, at about half the CPU |
 
 Small objects are bound by the host's CPU, large ones by its links. Eight
 sites, in one bucket or in eight, serve the same total as one. The first
