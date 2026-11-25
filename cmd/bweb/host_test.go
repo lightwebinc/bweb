@@ -118,3 +118,46 @@ func TestHostCommands(t *testing.T) {
 		t.Fatalf("mainnet address: %q %v", out, err)
 	}
 }
+
+// bweb race refuses what it cannot do before it reaches anything, and
+// shows an empty wallet's races as none.
+func TestRaceCommand(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "pub")
+	if _, err := run(t, "init", "-data", data); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "bweb.json")
+	body := `{"listen":":8480","store":{"endpoint":"http://127.0.0.1:9000","access_key":"k","secret":"s"},"publisher":{"data":"` + data +
+		`","network":"regtest","chain":"asset:http://127.0.0.1:1","settle":"rpc:http://127.0.0.1:1","headers":"http://127.0.0.1:1","engines":["http://127.0.0.1:1"],"challenge_private":true}}`
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, "race", "help"); err != nil || !strings.Contains(out, "bweb race open") {
+		t.Fatalf("help: %q %v", out, err)
+	}
+	if out, err := run(t, "help"); err != nil || !strings.Contains(out, "bweb race ...") {
+		t.Fatalf("the usage does not name race: %q %v", out, err)
+	}
+	site := strings.Repeat("ab", 32)
+	for name, args := range map[string][]string{
+		"no config":         {"race", "show"},
+		"unknown":           {"race", "pay", "-config", cfg},
+		"open, no bounty":   {"race", "open", "-config", cfg, "-site", site},
+		"open, no site":     {"race", "open", "-config", cfg, "-satoshis", "1000"},
+		"open, not ours":    {"race", "open", "-config", cfg, "-site", site, "-satoshis", "1000"},
+		"run, nothing open": {"race", "run", "-config", cfg, "-site", site},
+		"run, no race":      {"race", "run", "-config", cfg},
+		"run, unknown race": {"race", "run", "-config", cfg, "-race", site},
+		"reclaim, no race":  {"race", "reclaim", "-config", cfg},
+		"show, unknown":     {"race", "show", "-config", cfg, "-race", site},
+		"stray argument":    {"race", "show", "-config", cfg, "extra"},
+	} {
+		if out, err := run(t, args...); err == nil {
+			t.Errorf("%s was not refused: %q", name, out)
+		}
+	}
+	if out, err := run(t, "race", "show", "-config", cfg); err != nil || out != "" {
+		t.Fatalf("show with no races: %q %v", out, err)
+	}
+}

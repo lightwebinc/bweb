@@ -21,10 +21,11 @@ bweb fund -config FILE -txid ID   take a mined payment to the fund address into 
 bweb fund -config FILE -beef FILE take a payment handed over as BEEF ("-" reads standard input)
 bweb fund -config FILE -blocks N  mine N blocks to the fund address (a regtest chain you run)
                                   address and fund take -publisher for the publisher's wallet
-bweb site ...                     mint and update a site's record (bweb site help)`
+bweb site ...                     mint and update a site's record (bweb site help)
+bweb race ...                     open, run and settle a site's hosting race (bweb race help)`
 
 // hostCommands are the commands about the host's wallet.
-var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "help": true, "version": true}
+var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "race": true, "help": true, "version": true}
 
 // hostCmd runs one of hostCommands.
 func hostCmd(ctx context.Context, args []string, out io.Writer) error {
@@ -37,6 +38,8 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	case "site":
 		return siteCmd(ctx, args, out)
+	case "race":
+		return raceCmd(ctx, args, out)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

@@ -69,6 +69,13 @@ func (a *Ad) says(c *web.HostConfig) bool {
 type State struct {
 	Identity string         `json:"identity"`
 	Ads      map[string]*Ad `json:"ads"`
+	// Races are the open races of the sites advertised, by terms
+	// transaction; Payouts what the host has been paid from races.
+	// Finished are the races done with, paid or not, the newest last: an
+	// engine may list one a while longer, and it is not taken up again.
+	Races    map[string]*Watched `json:"races,omitempty"`
+	Payouts  []Payout            `json:"payouts,omitempty"`
+	Finished []string            `json:"finished,omitempty"`
 }
 
 func statePath(data string) string { return filepath.Join(data, "ads.json") }
@@ -254,6 +261,9 @@ func (a *Advertiser) Pass(ctx context.Context) {
 			dues = append(dues, *d)
 		}
 	}
+	// Before anything is minted: a mint that cannot be paid for ends the
+	// pass, and a payment waiting to be taken may be what pays for it.
+	a.watch(ctx)
 	for len(dues) > 0 && ctx.Err() == nil {
 		n := min(len(dues), siterec.MaxAdsPerTx)
 		minted, err := a.mint(ctx, dues[:n])

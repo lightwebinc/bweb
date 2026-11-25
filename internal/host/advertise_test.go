@@ -41,7 +41,14 @@ type engine struct {
 	beefs  map[string][]string // by site: each advertisement held, base64
 	tokens map[string]string   // by site: the latest token's BEEF, base64
 	kinds  []siterec.Kind      // of each submission admitted
-	fail   bool
+	// by site: the terms and the outcomes held, as beefs holds
+	// advertisements; bucket is what ls_bstore answers, base64; first is
+	// what ad-chain answers for an advertisement, when set.
+	termBeefs map[string][]string
+	outcomes  map[string][]string
+	bucket    string
+	first     map[string]string
+	fail      bool
 	// deaf answers a submission as an engine that admits nothing does.
 	deaf bool
 }
@@ -53,12 +60,41 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/lookup":
 		var q struct {
-			Query struct{ Kind, Site string }
+			Service string
+			Query   struct{ Kind, Site, Ad string }
 		}
 		_ = json.Unmarshal(body, &q)
 		outs := "[]"
+		list := func(beefs []string) string {
+			var items []string
+			for _, b := range beefs {
+				items = append(items, `{"beef":"`+b+`}`)
+			}
+			return "[" + strings.Join(items, ",") + "]"
+		}
+		if q.Service == "ls_bstore" {
+			if e.bucket != "" {
+				outs = `[{"beef":"` + e.bucket + `","outputIndex":0}]`
+			}
+			_, _ = io.WriteString(w, `{"type":"output-list","outputs":`+outs+`}`)
+			return
+		}
+		if q.Query.Kind == "ad-chain" {
+			res := "null"
+			if f := e.first[q.Query.Ad]; f != "" {
+				res = f
+			}
+			_, _ = io.WriteString(w, `{"type":"freeform","result":`+res+`}`)
+			return
+		}
 		if q.Query.Kind == "terms" && e.terms[q.Query.Site] {
 			outs = `[{"beef":"AA==","outputIndex":0}]`
+		}
+		if q.Query.Kind == "terms" && len(e.termBeefs[q.Query.Site]) > 0 {
+			outs = list(e.termBeefs[q.Query.Site])
+		}
+		if q.Query.Kind == "outcomes" {
+			outs = list(e.outcomes[q.Query.Site])
 		}
 		if q.Query.Kind == "site" && e.tokens[q.Query.Site] != "" {
 			outs = `[{"beef":"` + e.tokens[q.Query.Site] + `","outputIndex":0}]`
@@ -104,7 +140,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if len(adm.Outputs) != 1 {
+		if want := map[siterec.Kind]int{siterec.KindTerms: 2}[adm.Kind]; len(adm.Outputs) != max(want, 1) {
 			e.t.Errorf("admitted %s %v", adm.Kind, adm.Outputs)
 		}
 		e.kinds = append(e.kinds, adm.Kind)
@@ -114,9 +150,16 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.held[topic][tx.TxID().String()] = true
 		e.took = append(e.took, topic+" "+tx.TxID().String())
 		sx := hex.EncodeToString(site[:])
-		if adm.Kind == siterec.KindSite {
+		entry := base64.StdEncoding.EncodeToString(body) + `","outputIndex":` + strconv.Itoa(adm.Outputs[0])
+		switch adm.Kind {
+		case siterec.KindSite:
 			e.tokens[sx] = base64.StdEncoding.EncodeToString(body)
-		} else {
+		case siterec.KindTerms:
+			e.termBeefs[sx] = append(e.termBeefs[sx], base64.StdEncoding.EncodeToString(body)+`","outputIndex":`+strconv.Itoa(adm.TermsVout))
+			e.terms[sx] = true
+		case siterec.KindOutcome:
+			e.outcomes[sx] = append(e.outcomes[sx], entry)
+		default:
 			e.beefs[sx] = append(e.beefs[sx], base64.StdEncoding.EncodeToString(body)+`","outputIndex":`+strconv.Itoa(adm.Outputs[0]))
 		}
 		_, _ = io.WriteString(w, `{"`+topic+`":{"outputsToAdmit":[`+strconv.Itoa(adm.Outputs[0])+`],"coinsToRetain":[]}}`)
@@ -141,7 +184,8 @@ func newRig(t *testing.T) *rig {
 	chain := testchain.New(700)
 	srv := httptest.NewServer(chain)
 	t.Cleanup(srv.Close)
-	eng := &engine{t: t, chain: chain, terms: map[string]bool{}, held: map[string]map[string]bool{}, beefs: map[string][]string{}, tokens: map[string]string{}}
+	eng := &engine{t: t, chain: chain, terms: map[string]bool{}, held: map[string]map[string]bool{}, beefs: map[string][]string{}, tokens: map[string]string{},
+		termBeefs: map[string][]string{}, outcomes: map[string][]string{}, first: map[string]string{}}
 	esrv := httptest.NewServer(eng)
 	t.Cleanup(esrv.Close)
 	data := filepath.Join(t.TempDir(), "data")
