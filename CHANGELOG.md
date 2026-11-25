@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.4.1 - 2026-11-25
+
 ### Changed
 
 - go-sdk v1.7.8, bcommon v0.40.0, bstore v0.34.1.
