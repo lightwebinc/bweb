@@ -5,6 +5,11 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Changed
+
+- bstore v0.34.2. A gateway before it refuses a bucket's reads while the
+  bucket's next token waits for its block; the operations guide says so.
+
 ## 0.4.1 - 2026-11-25
 
 ### Changed

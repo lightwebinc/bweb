@@ -17,7 +17,9 @@ flowchart LR
 
 A web node's gateway is a bstore gateway (`bstore s3d run`) that reads. Its
 configuration is bstore's ([bstore docs/s3.md](https://github.com/lightwebinc/bstore/blob/main/docs/s3.md));
-for a web node, set these:
+for a web node, set these. Run bstore 0.34.2 or later: an earlier gateway
+refuses a bucket's reads from fifteen seconds after its next token is sent
+until that token is in a block.
 
 | Setting | For a web node | Why |
 | --- | --- | --- |
