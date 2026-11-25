@@ -25,7 +25,8 @@ until 1.0, a minor release may change the configuration.
 
 - A race's commitment, `SHA-256("bweb terms v1" || terms txid || terms
   output index)`, which the tie key and each payee's derivation are bound
-  to; first sight as the block of a renewal chain's first advertisement;
+  to; first sight as the block of a renewal chain's first advertisement,
+  read from the chain; what a passed challenge proves and does not;
   the reads of a serving challenge; the settlement's outputs. A paid host
   finds its output from the spend: the draft's remittance to each payee is
   left for later.

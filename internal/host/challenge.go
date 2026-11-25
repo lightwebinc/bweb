@@ -43,8 +43,10 @@ const (
 	// maxKeys is how many of a site's keys a challenge draws from: the
 	// first that many in key order.
 	maxKeys = 100_000
-	// sampleTimeout bounds one sample, whatever the server does.
+	// sampleTimeout bounds one sample, whatever the server does, and
+	// maxBudget one server's whole challenge.
 	sampleTimeout = 60 * time.Second
+	maxBudget     = 5 * time.Minute
 )
 
 // Challenge is one site's serving challenge, run against any number of
@@ -66,6 +68,9 @@ type Challenge struct {
 	// advertisement is anyone's, and its URL must not point a challenger
 	// at its own network.
 	Private bool
+	// Budget is the most one server's challenge may take; zero is a bound
+	// from the reads and the first-byte bound (budget).
+	Budget time.Duration
 
 	keys   []web.Object
 	client *http.Client
@@ -123,8 +128,7 @@ func (c *Challenge) Prepare(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		ip := net.ParseIP(host)
-		if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		if ip := net.ParseIP(host); ip == nil || !publicAddr(ip) {
 			return errPrivate
 		}
 		return nil
@@ -136,6 +140,47 @@ func (c *Challenge) Prepare(ctx context.Context) error {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return nil
+}
+
+// notPublic are the address blocks a challenge does not dial beyond the
+// ones net.IP names itself: shared address space (RFC 6598), the IETF
+// protocol assignments (RFC 6890), benchmarking (RFC 2544) and the NAT64
+// prefix (RFC 6052), which maps onto IPv4 addresses of any kind.
+var notPublic = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "64:ff9b::/96"} {
+		_, n, err := net.ParseCIDR(c)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}()
+
+// publicAddr reports an address a challenge may dial without
+// challenge_private: not loopback, private, link-local, multicast,
+// unspecified, or in one of the notPublic blocks.
+func publicAddr(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, n := range notPublic {
+		if n.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// budget is the most one server's whole challenge may take: each read its
+// first-byte bound and ten seconds to arrive, and never more than
+// maxBudget. Reads not made when it runs out fail.
+func (c *Challenge) budget() time.Duration {
+	if c.Budget > 0 {
+		return c.Budget
+	}
+	return min(time.Duration(max(c.Samples, 1))*(c.FirstByte+10*time.Second), maxBudget)
 }
 
 // draw is a number below n from the system's random source.
@@ -165,6 +210,22 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 		return res, fmt.Errorf("the advertised URL %q is not an http or https origin", base)
 	}
 	base = u.Scheme + "://" + u.Host
+	outer := ctx
+	ctx, cancel := context.WithTimeout(ctx, c.budget())
+	defer cancel()
+	// spent reports the server's time run out, and fails the reads not
+	// made: a server that answers slowly enough to outlast its challenge
+	// has not passed it.
+	spent := func(left int) bool {
+		if ctx.Err() == nil || outer.Err() != nil {
+			return false
+		}
+		for ; left > 0; left-- {
+			res.Samples++
+			res.Failures = append(res.Failures, "not read: the challenge's time ran out")
+		}
+		return true
+	}
 	note := func(path string, err error) {
 		res.Samples++
 		if err == nil {
@@ -181,6 +242,8 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 		if refErr == nil {
 			note("/", srvErr)
 			n--
+		} else if spent(n) {
+			return res, nil
 		} else if !errors.Is(refErr, errNoObject) {
 			return res, refErr
 		}
@@ -197,13 +260,18 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 			// nothing to compare, so the sample is only the status.
 			note(absent, c.status(ctx, base, absent, http.StatusNotFound))
 			n--
+		case spent(n):
+			return res, nil
 		default:
 			return res, refErr
 		}
 	}
 	for i := 0; i < n; i++ {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
+		if outer.Err() != nil {
+			return res, outer.Err()
+		}
+		if spent(n - i) {
+			return res, nil
 		}
 		k := c.keys[draw(len(c.keys))]
 		path := (&url.URL{Path: "/" + k.Key}).EscapedPath()
@@ -213,6 +281,9 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 				// Deleted since the listing: not the server's fault, and
 				// not a sample.
 				continue
+			}
+			if spent(n - i) {
+				return res, nil
 			}
 			return res, refErr
 		}

@@ -146,7 +146,8 @@ type Advertiser struct {
 	// Metrics, when set, counts what the advertiser does.
 	Metrics *web.Metrics
 
-	last map[string]string // the last line logged for a site
+	last   map[string]string // the last line logged for a site
+	owners map[string][]byte // each site's owner key, once proven
 }
 
 // NewAdvertiser is an advertiser over an opened host. cfg.URL is set.

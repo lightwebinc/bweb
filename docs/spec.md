@@ -224,12 +224,17 @@ advertisement toward it beforehand. The code is `siterec.TermsCommitment`.
 **Candidates and rank.** An advertisement for the site is a candidate while
 it is unspent and not expired. A host is counted once. Candidates are
 ranked by first sight, the block of the first advertisement of the host's
-renewal chain (section 9, `ad-chain`); a tie goes to the lower
+renewal chain; a tie goes to the lower
 `TieKey(first advertisement's txid, its output index, C)`. A publisher's
 client verifies each advertisement itself (its proof against the client's
-own headers, its lock and its signature) and takes only the first sight of
-a renewed one on the word of the engine that holds the chain, and only to
-move a server earlier than its own proven block.
+own headers, its lock and its signature) and reads first sight from the
+chain, never from an engine: a renewal spends the advertisement it renews,
+so the client follows the inputs back, each step an advertisement of the
+same host for the same site with an earlier expiry, to the first, and
+takes that one's proven block. An engine is anyone's and its `ad-chain`
+answer (section 9) is a convenience for readers, not evidence for a race.
+The client follows at most 400 renewals; a longer chain ranks by the
+oldest advertisement reached.
 
 **The serving challenge.** Candidates are challenged in rank order, each
 with `checkC` reads over HTTP at its advertised URL, with one of the site's
@@ -248,27 +253,48 @@ passes when:
 
 The challenger's reference is a bstore reader that proves what it answers:
 for a publisher, its own gateway. A read the challenger itself could not
-judge (its own store did not answer) is not a failed read. A challenge is
-an ordinary read: a server cannot serve challengers well and readers badly
-without knowing which is which. A URL at a loopback, private or link-local
-address fails unread unless the challenger allows it.
+judge (its own store did not answer) is not a failed read. A URL whose
+address is loopback, private, link-local, shared (100.64.0.0/10), reserved
+for protocols or benchmarking (192.0.0.0/24, 198.18.0.0/15) or NAT64
+(64:ff9b::/96) fails unread unless the challenger allows it.
+
+What a passed challenge proves: at that time, the site's proven bytes were
+answered from the advertised address within the first-byte bound. It does
+not prove more. A challenge is made of ordinary requests and costs a
+server nothing a reader does not, but a server can recognize one (its
+source address, the absent-key path, the pattern of reads) and could
+answer challengers by fetching from elsewhere while serving readers
+differently, or not at all. Outcome records from other auditors, reading
+from other places, are what bounds that; the first implementation has
+only the publisher's.
+
+A server's whole challenge is bounded in time (each read its first-byte
+bound and ten seconds, five minutes at most); reads not made by then fail.
+One run of a publisher's client challenges at most `3K + 8` servers and
+leaves the rest to the next run, so advertisements made only to be
+challenged cannot hold a race past its deadline in one run.
 
 The challenger publishes an outcome record (section 5) for each challenge.
 Its `token` is the bucket token an engine answered when the challenge ran.
 A publisher's client skips, for one race, a server that failed its
-challenge in the site's race before. A host that advertises the URL of a
-host ranked before it is not challenged there and fails: nothing yet binds
-an advertised address to the key that advertises it (the certificate field
-of section 4 is reserved for that), and a copy can only come after what it
-copies. A host that relays another's answers under an address of its own
-is not caught by this.
+challenge in the site's race before.
+
+One address, one server: a host whose advertised URL is dialed at an
+address and port that a host ranked before it is dialed at is not
+challenged there and fails. The URL's host is resolved, and the scheme's
+own port stands for one left out, so spellings of one origin are one
+address. Nothing yet binds an advertised address to the key that
+advertises it (the certificate field of section 4 is reserved for that),
+and a copy can only come after what it copies. Not caught: one operator
+with two keys on two ports or two addresses of one machine, and a host
+that relays another's answers under an address of its own.
 
 **Settlement.** Once `K` candidates have passed, or the publisher closes
 the race with at least `t`, one transaction spends the hosting output:
 
 | Part | Rule |
 | --- | --- |
-| Paid | the first `K` that passed, in rank order, whose latest advertisement is unspent by the chain's own word; a canceled one is dropped and the ranks below move up; nothing is paid unless at least `t` remain |
+| Paid | the first `K` that passed, in rank order, whose latest advertisement is unspent by the chain's own word; a canceled one is dropped and the ranks below move up; nothing is paid unless at least `t` remain. A server is paid for having passed once: one that passed in an earlier run of the client is not read again at settlement, only checked to be still advertised |
 | Amounts | `storerec.Payouts(satoshis, ranks paid)`: weights `sqrt(k - i + 1)`, the remainder to rank 1, summing to the hosting output exactly |
 | Each output | P2PKH to the key BRC-29 derives for the host under the publisher's key (`owner`): derivation prefix `base64(C)`, suffix `base64(uint16be(rank))` |
 | Fee | from another input of the publisher's |

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -121,6 +122,7 @@ func (a *Advertiser) remember(ctx context.Context, site string) (bool, error) {
 	}
 	sid, _ := hex.DecodeString(site)
 	changed := false
+	var owner []byte
 	for _, o := range answers[0].Answer.Outputs {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
 		if err != nil {
@@ -132,6 +134,16 @@ func (a *Advertiser) remember(ctx context.Context, site string) (bool, error) {
 		}
 		t, at, err := siterec.ReadTerms(tx)
 		if err != nil || hex.EncodeToString(t.Site[:]) != hex.EncodeToString(sid) {
+			continue
+		}
+		// Terms are the site owner's or nobody's: anyone can mint terms
+		// that name a site, and a host watches only its owner's.
+		if owner == nil {
+			if owner = a.siteOwner(qctx, site); owner == nil {
+				return changed, nil
+			}
+		}
+		if !bytes.Equal(t.Owner, owner) {
 			continue
 		}
 		if ok, err := chaintoken.MinedCheck(qctx, tx, a.h.View.Headers); err != nil || !ok {
@@ -149,6 +161,41 @@ func (a *Advertiser) remember(ctx context.Context, site string) (bool, error) {
 		changed = true
 	}
 	return changed, nil
+}
+
+// siteOwner is the key of a site's owner, read from the site's token as
+// the engine answers it and held to the site's id: the id is a hash over
+// the owner's key and the outpoint the chain began with, so a token that
+// names another owner cannot carry this site's id. It is asked once a
+// site. Nil when the engine does not answer one that holds.
+func (a *Advertiser) siteOwner(ctx context.Context, site string) []byte {
+	if o := a.owners[site]; o != nil {
+		return o
+	}
+	answers, err := lookup.Query(ctx, nil, a.Engine, lookup.Question{Service: siterec.LookupService, Query: map[string]string{"kind": "site", "site": site}})
+	if err != nil || len(answers) == 0 {
+		return nil
+	}
+	for _, o := range answers[0].Answer.Outputs {
+		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
+		if err != nil {
+			continue
+		}
+		rec, _, err := siterec.ReadSite(tx)
+		if err != nil {
+			continue
+		}
+		id := siterec.SiteID(rec.Owner, rec.OriginTxid, rec.OriginVout)
+		if hex.EncodeToString(id[:]) != site || hex.EncodeToString(rec.Site[:]) != site {
+			continue
+		}
+		if a.owners == nil {
+			a.owners = map[string][]byte{}
+		}
+		a.owners[site] = rec.Owner
+		return rec.Owner
+	}
+	return nil
 }
 
 func (a *Advertiser) forgetOldest() {
@@ -223,6 +270,10 @@ func (a *Advertiser) collect(ctx context.Context, w *Watched) (bool, error) {
 		return true, nil
 	}
 	found.Height, found.Bump = height, funding.BumpHex(mp)
+	// The wallet first, then the state: a stop between the two leaves the
+	// race watched, and the next pass adds the same outpoint, which the
+	// wallet holds once (bwallet.Pool.Add keys by outpoint), and records
+	// the payment then.
 	if _, err := a.h.Wallet.Pool.Add(*found); err != nil {
 		return false, fmt.Errorf("taking its payment %s.%d into the wallet: %w", by, found.Vout, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -590,8 +591,9 @@ func TestRaceResumes(t *testing.T) {
 }
 
 // A renewal keeps the first sight of the advertisement its chain began
-// with, as the engine that holds the chain says: it ranks its server
-// ahead of one that advertised in between.
+// with, read from the chain: it ranks its server ahead of one that
+// advertised in between. What an engine says of first sight is not asked
+// for and changes nothing, whatever it is.
 func TestRaceFirstSight(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
@@ -601,10 +603,17 @@ func TestRaceFirstSight(t *testing.T) {
 	c := r.node(r.serve(&server{objs: x.st.objs}), x.site)
 	adA := a.advertise(t, x.site)
 	adC := c.advertise(t, x.site)
-	// The engine says the later advertisement renews a chain that began
-	// before the earlier one.
+	// The first server renews: its advertisement is now the newest.
+	r.now = r.now.Add(80000 * time.Second)
+	renewed := a.advertise(t, x.site)
+	if renewed.Txid == adA.Txid || renewed.Height <= adC.Height {
+		t.Fatalf("not renewed: %+v", renewed)
+	}
+	// An engine that lies about the later server, in a claim and in
+	// garbage: neither is read.
 	r.eng.mu.Lock()
-	r.eng.first[fmt.Sprintf("%s.%d", adC.Txid, adC.Vout)] = fmt.Sprintf(`{"ad":"x","first":"%s.0","firstHeight":%d}`, strings.Repeat("ab", 32), adA.Height-5)
+	r.eng.first[fmt.Sprintf("%s.%d", adC.Txid, adC.Vout)] = fmt.Sprintf(`{"ad":"x","first":"%s.0","firstHeight":1}`, strings.Repeat("ab", 32))
+	r.eng.first[fmt.Sprintf("%s.%d", renewed.Txid, renewed.Vout)] = `{"first":"zz","firstHeight":1}`
 	r.eng.mu.Unlock()
 	id, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4000, T: 1, K: 1, Term: 3600, Deadline: 60, CheckC: 3, FirstByte: 5000})
 	if err != nil {
@@ -614,8 +623,264 @@ func TestRaceFirstSight(t *testing.T) {
 		t.Fatalf("%v (logs %v)", err, r.logs)
 	}
 	rc, _ := x.rc.Race(id)
-	if p := rc.Settlement.Payees; len(p) != 1 || p[0].Host != c.h.Identity() || cand(rc, a.h.Identity()).Status != "" {
+	ca, cc := cand(rc, a.h.Identity()), cand(rc, c.h.Identity())
+	if p := rc.Settlement.Payees; len(p) != 1 || p[0].Host != a.h.Identity() || cc.Status != "" {
 		t.Fatalf("paid %+v", rc.Settlement.Payees)
+	}
+	if ca.First != adA.Height || ca.FirstAd != fmt.Sprintf("%s.%d", adA.Txid, adA.Vout) || ca.Ad != fmt.Sprintf("%s.%d", renewed.Txid, renewed.Vout) ||
+		cc.First != adC.Height || cc.FirstAd != fmt.Sprintf("%s.%d", adC.Txid, adC.Vout) {
+		t.Fatalf("first sights: %+v %+v, want blocks %d and %d", ca, cc, adA.Height, adC.Height)
+	}
+	// A first advertisement recorded by an earlier build that cannot be
+	// read is replaced at the next run, not fatal.
+	wantFirst := ca.FirstAd
+	cand(*x.rc.rf.Races[id], a.h.Identity()).FirstAd = "zz"
+	x.rc.rf.Races[id].State, x.rc.rf.Races[id].Settlement = RaceOpen, nil
+	x.rc.MaxChallenges = 1
+	if _, _, err := x.rc.ranked(x.rc.rf.Races[id], nil); err == nil {
+		t.Fatal("an unreadable first advertisement ranked")
+	}
+	found, err := x.rc.discover(ctx, x.rc.rf.Races[id])
+	if err != nil || found[a.h.Identity()].firstAd != wantFirst || found[a.h.Identity()].first != adA.Height {
+		t.Fatalf("discover: %+v %v", found[a.h.Identity()], err)
+	}
+}
+
+// One run challenges a bounded number of servers; the next takes up where
+// it stopped.
+func TestRaceChallengesPerRun(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	defer func() { x.h.Close() }()
+	s1, s2 := &server{objs: x.st.objs}, &server{objs: x.st.objs}
+	a := r.node(r.serve(s1), x.site)
+	c := r.node(r.serve(s2), x.site)
+	a.advertise(t, x.site)
+	c.advertise(t, x.site)
+	x.rc.MaxChallenges = 1
+	id, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4000, T: 1, K: 2, Term: 3600, Deadline: 60, CheckC: 3, FirstByte: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.rc.Run(ctx, id, RunOptions{}); !errors.Is(err, ErrOpen) || s1.hits == 0 || s2.hits != 0 {
+		t.Fatalf("the first run: %v, reads %d and %d", err, s1.hits, s2.hits)
+	}
+	if err := x.rc.Run(ctx, id, RunOptions{}); err != nil || s2.hits == 0 {
+		t.Fatalf("the second run: %v, reads %d", err, s2.hits)
+	}
+	if challengesPerRun(1) != 11 || challengesPerRun(64) != 200 {
+		t.Fatal("the bound moved")
+	}
+}
+
+// A settlement or a reclaim the network refuses, because the hosting
+// output went elsewhere, is dropped and its coin returned; a reclaim
+// stopped before its block is finished by the next command; and a race
+// being reclaimed is not run.
+func TestRaceRefusedAndReclaimResumes(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	defer func() { x.h.Close() }()
+	a := r.node(r.serve(&server{objs: x.st.objs}), x.site)
+	a.advertise(t, x.site)
+	other := strings.Repeat("cd", 32)
+	spendsHosting := func(sats uint64) func(tx *transaction.Transaction) bool {
+		return func(tx *transaction.Transaction) bool { return len(tx.Inputs) == 2 && tx.Outputs[0].Satoshis == sats }
+	}
+
+	// leg takes the settlement leg down or brings it back, as a new
+	// process finds it: a transaction built while it is down is recorded
+	// and reaches no network.
+	good := x.cfg.Settle
+	leg := func(up bool) {
+		x.cfg.Settle = "arcade:http://127.0.0.1:1"
+		if up {
+			x.cfg.Settle = good
+		}
+		x.reopen()
+		x.rc.Outcomes = false
+		x.p.Wait = 300 * time.Millisecond
+	}
+
+	// A settlement recorded and not sent, then its hosting output spent
+	// elsewhere.
+	id, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4100, T: 1, K: 1, Term: 3600, Deadline: 60, CheckC: 3, FirstByte: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coins, _ := x.h.Balance()
+	leg(false)
+	if err := x.rc.Run(ctx, id, RunOptions{}); err == nil || !strings.Contains(err.Error(), "not mined yet") {
+		t.Fatalf("with the leg down: %v (logs %v)", err, r.logs)
+	}
+	if rc, _ := x.rc.Race(id); rc.Settlement == nil || rc.Settlement.Tx.Coin == nil {
+		t.Fatalf("with the leg down: %+v", rc)
+	}
+	r.chain.SpendElsewhere(id, hostingVout, other)
+	leg(true)
+	if err := x.rc.Run(ctx, id, RunOptions{}); err == nil || !strings.Contains(err.Error(), "refused and is dropped") {
+		t.Fatalf("a refused settlement: %v (logs %v)", err, r.logs)
+	}
+	rc, _ := x.rc.Race(id)
+	if after, _ := x.h.Balance(); rc.Settlement != nil || rc.State != RaceOpen || after != coins {
+		t.Fatalf("after the refusal: %+v, wallet outputs %d, were %d", rc, after, coins)
+	}
+	r.unspent(x.h)
+	x.p.Wait = 5 * time.Second
+
+	// A reclaim held: recorded, resumed by a new process, and the race
+	// not run meanwhile.
+	id2, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4200, T: 1, K: 1, Term: 3600, Deadline: 2, CheckC: 3, FirstByte: 5000})
+	if err == nil {
+		t.Fatalf("a second open race for the site: %s", id2)
+	}
+	x.rc.rf.Races[id].State = RaceClosed
+	if id2, err = x.rc.Open(ctx, x.site, Offer{Satoshis: 4200, T: 1, K: 1, Term: 3600, Deadline: 2, CheckC: 3, FirstByte: 5000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.chain.Generate(3, "mfWxJ45yp2SFn7UciZyNpvDKrzbhyfKrY8"); err != nil {
+		t.Fatal(err)
+	}
+	r.chain.SetHoldIf(spendsHosting(4200))
+	x.p.Wait = 300 * time.Millisecond
+	if err := x.rc.Reclaim(ctx, id2); err == nil || !strings.Contains(err.Error(), "not mined yet") {
+		t.Fatalf("with the reclaim held: %v (logs %v)", err, r.logs)
+	}
+	rc2, _ := x.rc.Race(id2)
+	if rc2.Reclaim == nil || rc2.Reclaim.Coin == nil || rc2.State != RaceOpen {
+		t.Fatalf("with the reclaim held: %+v", rc2)
+	}
+	first := rc2.Reclaim.Txid
+	x.rc.rf.Races[id2].Deadline = 10000 // a run would otherwise say lapsed first
+	if err := x.rc.Run(ctx, id2, RunOptions{}); err == nil || !strings.Contains(err.Error(), "being reclaimed") {
+		t.Fatalf("a run of a race being reclaimed: %v", err)
+	}
+	x.reopen()
+	r.chain.SetHoldIf(nil)
+	r.chain.Mine()
+	if err := x.rc.Reclaim(ctx, id2); err != nil {
+		t.Fatalf("%v (logs %v)", err, r.logs)
+	}
+	rc2, _ = x.rc.Race(id2)
+	if rc2.State != RaceReclaimed || rc2.Reclaim.Txid != first || rc2.Reclaim.Coin != nil {
+		t.Fatalf("resumed: %+v", rc2)
+	}
+	r.unspent(x.h)
+
+	// A reclaim refused: dropped, its coin back.
+	id3, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4300, T: 1, K: 1, Term: 3600, Deadline: 2, CheckC: 3, FirstByte: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.chain.Generate(3, "mfWxJ45yp2SFn7UciZyNpvDKrzbhyfKrY8"); err != nil {
+		t.Fatal(err)
+	}
+	coins, _ = x.h.Balance()
+	leg(false)
+	if err := x.rc.Reclaim(ctx, id3); err == nil || !strings.Contains(err.Error(), "not mined yet") {
+		t.Fatalf("with the leg down: %v", err)
+	}
+	r.chain.SpendElsewhere(id3, hostingVout, other)
+	leg(true)
+	if err := x.rc.Reclaim(ctx, id3); err == nil || !strings.Contains(err.Error(), "refused and is dropped") {
+		t.Fatalf("a refused reclaim: %v (logs %v)", err, r.logs)
+	}
+	rc3, _ := x.rc.Race(id3)
+	if after, _ := x.h.Balance(); rc3.Reclaim != nil || after != coins {
+		t.Fatalf("after the refusal: %+v, wallet outputs %d, were %d", rc3.Reclaim, after, coins)
+	}
+	r.unspent(x.h)
+}
+
+// A host watches only the races of a site's owner: terms another key mints
+// for the site are not remembered.
+func TestPayoutWatchesOwnerOnly(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	defer func() { x.h.Close() }()
+	a := r.node(r.serve(&server{objs: x.st.objs}), x.site)
+	a.advertise(t, x.site)
+	// Another publisher holds a copy of the site's state and mints terms
+	// that name the site, under its own key.
+	y := r.racing()
+	defer func() { y.h.Close() }()
+	y.p.st.Sites[x.site] = x.p.st.Sites[x.site]
+	foreign, err := y.rc.Open(ctx, x.site, offer)
+	if err != nil {
+		t.Fatalf("%v (logs %v)", err, r.logs)
+	}
+	a.a.Pass(ctx)
+	if len(a.a.st.Races) != 0 {
+		t.Fatalf("a host watches %v, terms of a key that is not the site's owner (%s)", a.a.st.Races, foreign)
+	}
+	own, err := x.rc.Open(ctx, x.site, offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.a.Pass(ctx)
+	if len(a.a.st.Races) != 1 || a.a.st.Races[own] == nil || a.a.st.Races[own].Owner != x.h.Identity() {
+		t.Fatalf("a host watches %v, want the owner's race %s", a.a.st.Races, own)
+	}
+}
+
+// Spellings of one origin share what they are dialed at; different ports
+// and different addresses do not.
+func TestDialKeys(t *testing.T) {
+	rc := &Racer{Resolve: func(_ context.Context, host string) ([]string, error) {
+		switch host {
+		case "n.example.net", "alias.example.org":
+			return []string{"203.0.113.7", "2001:db8::7"}, nil
+		case "m.example.net":
+			return []string{"203.0.113.8"}, nil
+		}
+		return nil, errors.New("no such host")
+	}}
+	ctx := context.Background()
+	share := func(a, b string) bool {
+		for _, k := range rc.dialKeys(ctx, a) {
+			for _, j := range rc.dialKeys(ctx, b) {
+				if k == j {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, p := range [][2]string{
+		{"https://n.example.net", "https://n.example.net:443"}, {"https://N.Example.net", "https://n.example.net."},
+		{"http://n.example.net", "http://n.example.net:80"}, {"https://n.example.net", "https://203.0.113.7"},
+		{"https://n.example.net", "https://alias.example.org:443"}, {"https://n.example.net", "https://[2001:db8:0::7]:443"},
+		{"http://n.example.net:443", "https://n.example.net"}, {"https://gone.example.net:8443", "https://GONE.example.net:8443"},
+	} {
+		if !share(p[0], p[1]) {
+			t.Errorf("%s and %s are one address and share no key: %v %v", p[0], p[1], rc.dialKeys(ctx, p[0]), rc.dialKeys(ctx, p[1]))
+		}
+	}
+	for _, p := range [][2]string{
+		{"https://n.example.net", "http://n.example.net"}, {"https://n.example.net", "https://n.example.net:8443"},
+		{"https://n.example.net", "https://m.example.net"}, {"https://gone.example.net", "https://n.example.net"},
+	} {
+		if share(p[0], p[1]) {
+			t.Errorf("%s and %s share a key", p[0], p[1])
+		}
+	}
+}
+
+// The addresses a challenge does not dial unless told it may.
+func TestPublicAddr(t *testing.T) {
+	for _, a := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "100.127.255.254", "192.0.0.8",
+		"198.18.0.1", "198.19.255.254", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fc00::1", "ff02::1", "64:ff9b::a00:1", "::"} {
+		if publicAddr(net.ParseIP(a)) {
+			t.Errorf("%s is dialed", a)
+		}
+	}
+	for _, a := range []string{"203.0.113.7", "8.8.8.8", "100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1", "192.0.1.1", "2001:db8::1", "2606:4700::1"} {
+		if !publicAddr(net.ParseIP(a)) {
+			t.Errorf("%s is refused", a)
+		}
 	}
 }
 
@@ -673,6 +938,21 @@ func TestChallenge(t *testing.T) {
 	slow.FirstByte = 20 * time.Millisecond
 	if res := run(slow, &server{objs: objs, delay: 60 * time.Millisecond}); res.Passed != 0 || !strings.Contains(res.Failures[0], "first byte") {
 		t.Errorf("a slow server: %+v", res)
+	}
+	// A server slow enough to outlast its challenge fails the reads not
+	// made, and the challenge ends.
+	short := newCh()
+	short.Budget = 150 * time.Millisecond
+	began := time.Now()
+	if res := run(short, &server{objs: objs, delay: 100 * time.Millisecond}); res.Pass() || res.Samples != 12 || time.Since(began) > 3*time.Second ||
+		!strings.Contains(res.Failures[len(res.Failures)-1], "time ran out") {
+		t.Errorf("a server that outlasts its challenge: %+v after %v", res, time.Since(began))
+	}
+	if b := (&Challenge{Samples: 8, FirstByte: 2 * time.Second}).budget(); b != 96*time.Second {
+		t.Errorf("budget %v", b)
+	}
+	if b := (&Challenge{Samples: 1024, FirstByte: time.Minute}).budget(); b != maxBudget {
+		t.Errorf("budget %v", b)
 	}
 	// One read is a drawn key and nothing else.
 	one := newCh()
@@ -749,7 +1029,15 @@ func TestRaceOneAddressOneServer(t *testing.T) {
 	srv := &server{objs: x.st.objs}
 	url := r.serve(srv)
 	a := r.node(url, x.site)
-	copycat := r.node(url, x.site)
+	// The copy spells the same server by a name that resolves to it.
+	port := url[strings.LastIndexByte(url, ':'):]
+	copycat := r.node("http://copy.example.net"+port, x.site)
+	x.rc.Resolve = func(_ context.Context, host string) ([]string, error) {
+		if host == "copy.example.net" {
+			return []string{"127.0.0.1"}, nil
+		}
+		return nil, errors.New("no such host")
+	}
 	a.advertise(t, x.site)
 	copycat.advertise(t, x.site)
 	id, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4000, T: 1, K: 2, Term: 3600, Deadline: 60, CheckC: 3, FirstByte: 5000})

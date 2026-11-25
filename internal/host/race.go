@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -176,6 +176,12 @@ type Racer struct {
 	// Outcomes has each challenge's outcome record published. Off, a
 	// race needs no funding tree.
 	Outcomes bool
+	// MaxChallenges is how many servers one run challenges at most; zero
+	// is 3K + 8.
+	MaxChallenges int
+	// Resolve answers the addresses a host name resolves to; nil is the
+	// system's resolver.
+	Resolve func(ctx context.Context, host string) ([]string, error)
 
 	rf *raceFile
 }
@@ -221,7 +227,20 @@ func (r *Racer) saveRaces() error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, racesPath(r.data))
+	if err := os.Rename(tmp, racesPath(r.data)); err != nil {
+		return err
+	}
+	// The rename is durable once its directory is: a race's terms are
+	// what a settlement or a reclaim spends.
+	d, err := os.Open(r.data)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // Races are the ids of the races held, oldest first.
@@ -478,42 +497,61 @@ func (r *Racer) ask(ctx context.Context, engine, service string, query map[strin
 	return answers[0].Answer.Outputs, nil
 }
 
-// adChain is the part of an engine's ad-chain answer a race reads: the
-// first advertisement of a renewal chain and its block.
-type adChain struct {
-	First       string `json:"first"`
-	FirstHeight uint32 `json:"firstHeight"`
-}
+// maxRenewals bounds the renewals followed back from an advertisement to
+// the first of its chain. A chain longer than that is ranked by the oldest
+// advertisement reached, which can only rank its server later.
+const maxRenewals = 400
 
-// askAdChain asks an engine for an advertisement's first sight. An engine
-// that does not answer leaves nil: the advertisement's own block is then
-// its first sight.
-func (r *Racer) askAdChain(ctx context.Context, engine, ad string) *adChain {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	body, _ := json.Marshal(map[string]any{"service": siterec.LookupService, "query": map[string]string{"kind": "ad-chain", "ad": ad}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(engine, "/")+"/lookup", bytes.NewReader(body))
-	if err != nil {
-		return nil
+// firstSight follows an advertisement back through its renewals to the
+// first of its chain, by the chain's own word: a renewal spends the
+// advertisement it renews, so the one before is an output one of its
+// inputs spends, an advertisement of the same host for the same site with
+// an earlier expiry. It answers that first advertisement and its block,
+// proven against the client's headers. Nothing an engine says is used: an
+// engine is anyone's, and first sight decides who is paid. A chain source
+// that does not answer part way leaves the oldest advertisement proven so
+// far.
+func (r *Racer) firstSight(ctx context.Context, tx *transaction.Transaction, vout uint32, ad *siterec.Advertisement) (string, uint32) {
+	first, height := fmt.Sprintf("%s.%d", tx.TxID(), vout), tx.MerklePath.BlockHeight
+	cur, curAd := tx, ad
+	for hop := 0; hop < maxRenewals && ctx.Err() == nil; hop++ {
+		var prev *transaction.Transaction
+		var prevAd *siterec.Advertisement
+		var prevVout uint32
+		for _, in := range cur.Inputs {
+			if in.SourceTXID == nil {
+				continue
+			}
+			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			raw, err := r.h.View.Chain.TxRaw(cctx, in.SourceTXID.String())
+			cancel()
+			if err != nil {
+				continue
+			}
+			ptx, err := transaction.NewTransactionFromBytes(raw)
+			if err != nil || ptx.TxID().String() != in.SourceTXID.String() {
+				continue
+			}
+			p, err := siterec.ReadAd(ptx, in.SourceTxOutIndex)
+			if err != nil || !bytes.Equal(p.Host, curAd.Host) || p.Site != curAd.Site || p.Expiry >= curAd.Expiry {
+				continue
+			}
+			prev, prevAd, prevVout = ptx, p, in.SourceTxOutIndex
+			break
+		}
+		if prev == nil {
+			break
+		}
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		mp, h, err := r.h.View.Chain.Proof(cctx, prev.TxID().String())
+		cancel()
+		if err != nil || mp == nil || h == 0 || h > height {
+			break
+		}
+		first, height = fmt.Sprintf("%s.%d", prev.TxID(), prevVout), h
+		cur, curAd = prev, prevAd
 	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-	if err != nil || res.StatusCode != http.StatusOK {
-		return nil
-	}
-	var ans struct {
-		Type   string   `json:"type"`
-		Result *adChain `json:"result"`
-	}
-	if json.Unmarshal(raw, &ans) != nil || ans.Type != "freeform" || ans.Result == nil || ans.Result.First == "" {
-		return nil
-	}
-	return ans.Result
+	return first, height
 }
 
 // seen is an advertisement an engine answered, proven and read.
@@ -562,14 +600,9 @@ func (r *Racer) discover(ctx context.Context, rc *Race) (map[string]*seen, error
 			}
 			s := &seen{host: hex.EncodeToString(ad.Host), ad: fmt.Sprintf("%s.%d", tx.TxID(), o.OutputIndex), url: ad.URL,
 				expiry: ad.Expiry, first: tx.MerklePath.BlockHeight}
-			s.firstAd = s.ad
 			// A renewal keeps the first sight of the advertisement its
-			// chain began with: the engine that holds the chain says
-			// which. It can only move a server earlier, never later than
-			// its own proven block.
-			if ch := r.askAdChain(ctx, e, s.ad); ch != nil && ch.FirstHeight > 0 && ch.FirstHeight < s.first {
-				s.first, s.firstAd = ch.FirstHeight, ch.First
-			}
+			// chain began with, read from the chain itself.
+			s.firstAd, s.first = r.firstSight(ctx, tx, o.OutputIndex, ad)
 			if cur := found[s.host]; cur == nil || s.expiry > cur.expiry || (s.expiry == cur.expiry && s.first < cur.first) {
 				found[s.host] = s
 			}
@@ -726,7 +759,7 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 			rc.Cands = append(rc.Cands, c)
 			byHost[host] = c
 		}
-		if s.first < c.First {
+		if _, _, err := parseAd(c.FirstAd); err != nil || s.first < c.First {
 			c.First, c.FirstAd = s.first, s.firstAd
 		}
 		if c.Status == "" || (o.Retry && c.Status == CandFailed) {
@@ -745,11 +778,13 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 	}
 	var ch *Challenge
 	var token [32]byte
-	// One address, one server: a host that advertises an address a host
-	// ranked before it advertises is reading someone else's work, and is
-	// not challenged at it. A copy can only come after what it copies, so
-	// the server that was there first keeps its place.
-	origins := map[string]string{}
+	// One address, one server: a host whose advertised URL is dialed at
+	// an address and port a host ranked before it is dialed at is reading
+	// someone else's work, and is not challenged there. A copy can only
+	// come after what it copies, so the server that was there first keeps
+	// its place.
+	dialed := map[string]string{}
+	challenged := 0
 	for _, c := range order {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -760,8 +795,15 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 		if !live[c.Host] {
 			continue
 		}
-		origin := strings.ToLower(c.URL)
-		if first, taken := origins[origin]; taken && first != c.Host {
+		keys := r.dialKeys(ctx, c.URL)
+		first := ""
+		for _, k := range keys {
+			if h, taken := dialed[k]; taken && h != c.Host {
+				first = h
+				break
+			}
+		}
+		if first != "" {
 			if c.Status != CandFailed {
 				c.Status, c.Samples, c.Passed, c.At = CandFailed, 0, 0, r.Now().Unix()
 				c.Why = "advertises the address of server " + short(first) + ", which ranks before it"
@@ -769,7 +811,9 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 			}
 			continue
 		}
-		origins[origin] = c.Host
+		for _, k := range keys {
+			dialed[k] = c.Host
+		}
 		if c.Status == CandPassed || (c.Status == CandFailed && !o.Retry) {
 			continue
 		}
@@ -778,6 +822,18 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 			r.Logf("race %s: server %s %s", id, short(c.Host), c.Why)
 			continue
 		}
+		// A run challenges a bounded number of servers, so advertisements
+		// made only to be challenged cannot hold one run past the race's
+		// deadline: the next run takes up where this one stopped.
+		limit := r.MaxChallenges
+		if limit <= 0 {
+			limit = challengesPerRun(rc.K)
+		}
+		if challenged >= limit {
+			r.Logf("race %s: %d servers challenged in this run; run it again for the rest", id, challenged)
+			break
+		}
+		challenged++
 		if ch == nil {
 			if ch, err = r.challenge(ctx, rc); err != nil {
 				return err
@@ -827,6 +883,55 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 	}
 	return fmt.Errorf("%w: %d of K = %d have passed, of %d advertising (run it again, or -close settles with at least t = %d)",
 		ErrOpen, passed, rc.K, len(found), rc.T)
+}
+
+// challengesPerRun is how many servers one run challenges at most.
+func challengesPerRun(k uint64) int { return int(3*k) + 8 } //nolint:gosec // K is at most 64
+
+// dialKeys is what a URL is dialed at: each address its host resolves to,
+// with its port (the scheme's own when the URL names none). A host that
+// does not resolve is keyed by its name, lower case, and the port. Two
+// spellings of one origin (a default port given or left out, a name and
+// the address it resolves to) give a key in common.
+func (r *Racer) dialKeys(ctx context.Context, raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return []string{strings.ToLower(raw)}
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(u.Scheme)]
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		return []string{net.JoinHostPort(ip.String(), port)}
+	}
+	resolve := r.Resolve
+	if resolve == nil {
+		resolve = func(ctx context.Context, host string) ([]string, error) {
+			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			out := make([]string, 0, len(addrs))
+			for _, a := range addrs {
+				out = append(out, a.IP.String())
+			}
+			return out, err
+		}
+	}
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := resolve(rctx, host)
+	if err != nil || len(ips) == 0 {
+		return []string{net.JoinHostPort(host, port)}
+	}
+	out := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		if p := net.ParseIP(ip); p != nil {
+			ip = p.String()
+		}
+		out = append(out, net.JoinHostPort(ip, port))
+	}
+	sort.Strings(out)
+	return out
 }
 
 func why(s string) string {
