@@ -697,6 +697,11 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 	if rc.State != RaceOpen {
 		return nil
 	}
+	if rc.Reclaim != nil {
+		// A reclaim on its way spends the hosting output a settlement
+		// would: the two are never both built.
+		return fmt.Errorf("race %s is being reclaimed by %s: bweb race reclaim finishes it", id, rc.Reclaim.Txid)
+	}
 	r.readTip(ctx)
 	if r.tip == 0 {
 		return errors.New("the chain did not say its height; the race waits")
@@ -740,6 +745,11 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 	}
 	var ch *Challenge
 	var token [32]byte
+	// One address, one server: a host that advertises an address a host
+	// ranked before it advertises is reading someone else's work, and is
+	// not challenged at it. A copy can only come after what it copies, so
+	// the server that was there first keeps its place.
+	origins := map[string]string{}
 	for _, c := range order {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -747,7 +757,20 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 		if uint64(rc.PassedCount()) >= rc.K {
 			break
 		}
-		if c.Status == CandPassed || (c.Status == CandFailed && !o.Retry) || !live[c.Host] {
+		if !live[c.Host] {
+			continue
+		}
+		origin := strings.ToLower(c.URL)
+		if first, taken := origins[origin]; taken && first != c.Host {
+			if c.Status != CandFailed {
+				c.Status, c.Samples, c.Passed, c.At = CandFailed, 0, 0, r.Now().Unix()
+				c.Why = "advertises the address of server " + short(first) + ", which ranks before it"
+				r.Logf("race %s: server %s %s", id, short(c.Host), c.Why)
+			}
+			continue
+		}
+		origins[origin] = c.Host
+		if c.Status == CandPassed || (c.Status == CandFailed && !o.Retry) {
 			continue
 		}
 		if c.Status == "" && !o.Retry && r.failedLast(id, rc, c.Host) {
@@ -1025,7 +1048,7 @@ func (r *Racer) settleRace(ctx context.Context, id string, rc *Race, found map[s
 		dropped = append(dropped, hex.EncodeToString(d))
 	}
 	if !s.Settled {
-		return fmt.Errorf("%w: fewer than t = %d of the servers that passed still advertise (%d dropped)", ErrOpen, rc.T, len(dropped))
+		return fmt.Errorf("%w: fewer than t = %d of the servers that passed still advertise (%d dropped); it settles when more pass, or is reclaimed after its deadline", ErrOpen, rc.T, len(dropped))
 	}
 	w := r.h.Wallet
 	terms, err := funding.Rebuild(rc.Terms.RawHex, rc.Terms.BumpHex, "")

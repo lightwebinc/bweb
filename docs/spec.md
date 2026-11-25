@@ -256,7 +256,12 @@ address fails unread unless the challenger allows it.
 The challenger publishes an outcome record (section 5) for each challenge.
 Its `token` is the bucket token an engine answered when the challenge ran.
 A publisher's client skips, for one race, a server that failed its
-challenge in the site's race before.
+challenge in the site's race before. A host that advertises the URL of a
+host ranked before it is not challenged there and fails: nothing yet binds
+an advertised address to the key that advertises it (the certificate field
+of section 4 is reserved for that), and a copy can only come after what it
+copies. A host that relays another's answers under an address of its own
+is not caught by this.
 
 **Settlement.** Once `K` candidates have passed, or the publisher closes
 the race with at least `t`, one transaction spends the hosting output:

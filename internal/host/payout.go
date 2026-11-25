@@ -71,8 +71,12 @@ func (a *Advertiser) watch(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if a.remember(ctx, site) {
-			changed = true
+		seen, err := a.remember(ctx, site)
+		changed = changed || seen
+		if err != nil {
+			// An engine that does not answer is not asked for every
+			// other site in the same pass.
+			break
 		}
 	}
 	ids := make([]string, 0, len(a.st.Races))
@@ -108,12 +112,12 @@ func (a *Advertiser) watch(ctx context.Context) {
 // remember asks the engine for a site's open terms and records each one
 // that proves itself: mined under the host's own headers, well formed,
 // signed by its owner, for this site.
-func (a *Advertiser) remember(ctx context.Context, site string) bool {
+func (a *Advertiser) remember(ctx context.Context, site string) (bool, error) {
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	answers, err := lookup.Query(qctx, nil, a.Engine, lookup.Question{Service: siterec.LookupService, Query: map[string]string{"kind": "terms", "site": site}})
 	if err != nil || len(answers) == 0 {
-		return false
+		return false, err
 	}
 	sid, _ := hex.DecodeString(site)
 	changed := false
@@ -144,7 +148,7 @@ func (a *Advertiser) remember(ctx context.Context, site string) bool {
 		a.Logf("bweb: site %s: race %s open: %d satoshis to the first %d of at least %d", site, id, t.Satoshis, t.K, t.T)
 		changed = true
 	}
-	return changed
+	return changed, nil
 }
 
 func (a *Advertiser) forgetOldest() {

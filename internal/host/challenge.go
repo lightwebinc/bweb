@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/lightwebinc/bweb/internal/web"
+	"github.com/lightwebinc/bweb/siterec"
 )
 
 // A serving challenge (docs/spec.md section 7) is a handful of ordinary
@@ -81,8 +82,8 @@ type Result struct {
 // Pass is the verdict: every sample passed, and at least one was taken.
 func (r Result) Pass() bool { return r.Samples > 0 && r.Passed == r.Samples }
 
-// ErrNoKeys is a site whose bucket holds no object: there is nothing to
-// sample.
+// ErrNoKeys is a site whose bucket holds no object a path answers: there
+// is nothing to sample.
 var ErrNoKeys = errors.New("the site's bucket holds no object to sample")
 
 // errPrivate is a server address a challenge will not dial.
@@ -98,7 +99,14 @@ func (c *Challenge) Prepare(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("listing the site's bucket at the store: %w", err)
 		}
-		c.keys = append(c.keys, page...)
+		for _, o := range page {
+			// Only a key a site can serve at its own path is drawn: one
+			// with an empty, "." or ".." segment (a directory marker
+			// among them) has no path that answers it.
+			if siterec.ValidKey(o.Key) {
+				c.keys = append(c.keys, o)
+			}
+		}
 		if !more || len(page) == 0 {
 			break
 		}

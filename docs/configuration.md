@@ -410,6 +410,13 @@ bweb: site <id>: paid 12600 satoshis at rank 1 by race <race id> (<txid>.0)
 
 The races watched and the payments taken are kept in `ads.json`.
 
+One limit today: a settlement or a reclaim carries no record, so no engine
+is told that a race's hosting output is spent, and an engine goes on
+listing the race's terms as open. A node with `host.advertise` `terms`
+therefore keeps a site advertised after its race has settled. The race
+itself does not depend on it: the publisher's client and a node's payment
+watch both ask the chain, not the engine, what is spent.
+
 ## The deny list
 
 What this node refuses to serve, one entry a line. Blank lines and lines

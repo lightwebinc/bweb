@@ -462,6 +462,9 @@ func TestRaceCloseAndReclaim(t *testing.T) {
 	if err := x.rc.Reclaim(ctx, id); !errors.Is(err, ErrBeforeDeadline) {
 		t.Fatalf("a reclaim before the deadline: %v", err)
 	}
+	if rc, _ := x.rc.Race(id); rc.Reclaim != nil {
+		t.Fatalf("a refused reclaim left %+v", rc.Reclaim)
+	}
 	if err := x.rc.Run(ctx, id, RunOptions{Close: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -634,6 +637,15 @@ func TestChallenge(t *testing.T) {
 	if len(ch.keys) != len(objs) {
 		t.Fatalf("%d keys listed of %d", len(ch.keys), len(objs))
 	}
+	// A key no path answers is never drawn: a directory marker, an empty
+	// segment.
+	objs["media/"], objs["a//b.txt"], objs["../up"] = []byte{}, []byte("x"), []byte("y")
+	if marked := newCh(); len(marked.keys) != len(objs)-3 {
+		t.Fatalf("%d keys drawn from, of %d servable", len(marked.keys), len(objs)-3)
+	}
+	delete(objs, "media/")
+	delete(objs, "a//b.txt")
+	delete(objs, "../up")
 	run := func(ch *Challenge, s *server) Result {
 		t.Helper()
 		res, err := ch.Run(ctx, r.serve(s))
@@ -724,5 +736,43 @@ func TestChallengeAgainstServer(t *testing.T) {
 	ch.Host = "other.example.com"
 	if res, err := ch.Run(ctx, srv.URL); err != nil || res.Passed != 0 {
 		t.Fatalf("another name: %+v %v", res, err)
+	}
+}
+
+// A host that advertises the address of a server ranked before it is not
+// challenged there, and not paid for that server's work.
+func TestRaceOneAddressOneServer(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	defer func() { x.h.Close() }()
+	srv := &server{objs: x.st.objs}
+	url := r.serve(srv)
+	a := r.node(url, x.site)
+	copycat := r.node(url, x.site)
+	a.advertise(t, x.site)
+	copycat.advertise(t, x.site)
+	id, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4000, T: 1, K: 2, Term: 3600, Deadline: 60, CheckC: 3, FirstByte: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.rc.Run(ctx, id, RunOptions{}); !errors.Is(err, ErrOpen) {
+		t.Fatalf("%v (logs %v)", err, r.logs)
+	}
+	rc, _ := x.rc.Race(id)
+	if c := cand(rc, copycat.h.Identity()); c.Status != CandFailed || c.Samples != 0 || !strings.Contains(c.Why, "address of server") || cand(rc, a.h.Identity()).Status != CandPassed {
+		t.Fatalf("the copy: %+v", c)
+	}
+	// Asked to retry, it is still not read at that address.
+	hits := srv.hits
+	if err := x.rc.Run(ctx, id, RunOptions{Retry: true}); !errors.Is(err, ErrOpen) || srv.hits != hits {
+		t.Fatalf("with -retry: %v, %d more reads", err, srv.hits-hits)
+	}
+	if err := x.rc.Run(ctx, id, RunOptions{Close: true}); err != nil {
+		t.Fatal(err)
+	}
+	rc, _ = x.rc.Race(id)
+	if p := rc.Settlement.Payees; len(p) != 1 || p[0].Host != a.h.Identity() || p[0].Satoshis != 4000 {
+		t.Fatalf("paid %+v", p)
 	}
 }
