@@ -5,6 +5,14 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- The serving challenge as a public package, `challenge`: another program
+  can run the same challenge `bweb race` runs against a site's server
+  (`challenge.New` from a site record, `Prepare`, then `Run` at an
+  advertisement's URL, with `NewClient` or a client of its own). The race
+  uses it; its reads, bounds and verdicts are unchanged.
+
 ## 0.5.2 - 2026-11-26
 
 ### Changed

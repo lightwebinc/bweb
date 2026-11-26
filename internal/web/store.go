@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lightwebinc/bweb/challenge"
 )
 
 // Store is where the server reads objects: a bstore gateway, which proves
@@ -32,12 +34,8 @@ type Store interface {
 // closes it. A Body that is an io.WriterTo is written by it: the store
 // fetches and checks as it writes, and an error from it before its first
 // byte means the read failed with nothing sent.
-type Answer struct {
-	Status int
-	Header http.Header // Content-Type, Content-Length, ETag, Last-Modified, Content-Range, Accept-Ranges
-	Root   string      // the object's closure root, hex, when the store names it
-	Body   io.ReadCloser
-}
+// It is the challenge package's type, so a Store is a challenge Reference.
+type Answer = challenge.Answer
 
 // condHeaders are the request headers a store is given.
 var condHeaders = []string{"Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"}
@@ -242,12 +240,8 @@ func (s *S3Store) read(ctx context.Context, bucket, key string, head bool, cond 
 
 const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
-// Object is one object of a listing.
-type Object struct {
-	Key  string
-	ETag string
-	Size uint64
-}
+// Object is one object of a listing: the challenge package's type.
+type Object = challenge.Object
 
 // listXML is the part of a ListObjectsV2 answer List reads.
 type listXML struct {

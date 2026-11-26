@@ -26,6 +26,7 @@ import (
 	"github.com/lightwebinc/bcommon/publish"
 	"github.com/lightwebinc/bstore/storerec"
 
+	"github.com/lightwebinc/bweb/challenge"
 	"github.com/lightwebinc/bweb/siterec"
 )
 
@@ -169,7 +170,7 @@ type Racer struct {
 	*Publisher
 	// Ref is the store a challenge reads the site's content from: the
 	// publisher's own bstore gateway.
-	Ref Reference
+	Ref challenge.Reference
 	// Private allows challenging a server at a loopback or private
 	// address.
 	Private bool
@@ -187,7 +188,7 @@ type Racer struct {
 }
 
 // NewRacer is a racer over a publisher.
-func NewRacer(p *Publisher, ref Reference) (*Racer, error) {
+func NewRacer(p *Publisher, ref challenge.Reference) (*Racer, error) {
 	rf := &raceFile{Identity: p.h.Identity(), Races: map[string]*Race{}}
 	raw, err := os.ReadFile(racesPath(p.data))
 	switch {
@@ -776,7 +777,7 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 	if err != nil {
 		return err
 	}
-	var ch *Challenge
+	var ch *challenge.Challenge
 	var token [32]byte
 	// One address, one server: a host whose advertised URL is dialed at
 	// an address and port a host ranked before it is dialed at is reading
@@ -953,7 +954,7 @@ func short(s string) string {
 
 // challenge prepares the site's challenge from its settings and the
 // race's terms.
-func (r *Racer) challenge(ctx context.Context, rc *Race) (*Challenge, error) {
+func (r *Racer) challenge(ctx context.Context, rc *Race) (*challenge.Challenge, error) {
 	st := r.st.Sites[rc.Site]
 	if st == nil || st.Settings == nil {
 		return nil, fmt.Errorf("site %s has no settings in %s", rc.Site, sitesPath(r.data))
@@ -961,12 +962,12 @@ func (r *Racer) challenge(ctx context.Context, rc *Race) (*Challenge, error) {
 	if r.Ref == nil {
 		return nil, errors.New("a challenge reads the site's content from the store: the configuration's store block names the publisher's gateway")
 	}
-	bucket, ok := storerec.S3Name(st.Settings.Bucket)
-	if !ok {
-		return nil, fmt.Errorf("bucket %s has no S3 name", st.Settings.Bucket)
+	site := &siterec.Site{Bucket: st.Settings.Bucket, Hosts: st.Settings.Hosts, Index: st.Settings.Index, Error: st.Settings.Error}
+	ch, err := challenge.New(r.Ref, site, int(rc.CheckC), time.Duration(rc.FirstByte)*time.Millisecond) //nolint:gosec // bounded by the record
+	if err != nil {
+		return nil, err
 	}
-	ch := &Challenge{Ref: r.Ref, Bucket: bucket, Host: st.Settings.Hosts[0], Index: st.Settings.Index, Error: st.Settings.Error,
-		Samples: int(rc.CheckC), FirstByte: time.Duration(rc.FirstByte) * time.Millisecond, Private: r.Private} //nolint:gosec // bounded by the record
+	ch.Private = r.Private
 	if err := ch.Prepare(ctx); err != nil {
 		return nil, err
 	}

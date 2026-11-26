@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -25,6 +23,7 @@ import (
 	"github.com/lightwebinc/bcommon/testchain"
 	"github.com/lightwebinc/bstore/storerec"
 
+	"github.com/lightwebinc/bweb/challenge"
 	"github.com/lightwebinc/bweb/internal/web"
 	"github.com/lightwebinc/bweb/siterec"
 )
@@ -40,7 +39,7 @@ func etagOf(b []byte) string {
 // siteContent is a small site with one object large enough to be sampled
 // by range.
 func siteContent() content {
-	big := make([]byte, sampleWhole+3<<20)
+	big := make([]byte, 7<<20) // above a challenge's 4 MiB whole read
 	for i := range big {
 		big[i] = byte(i*7 + i>>11)
 	}
@@ -871,173 +870,6 @@ func TestDialKeys(t *testing.T) {
 	}
 }
 
-// The addresses a challenge does not dial unless told it may.
-func TestPublicAddr(t *testing.T) {
-	for _, a := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "100.127.255.254", "192.0.0.8",
-		"198.18.0.1", "198.19.255.254", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fc00::1", "ff02::1", "64:ff9b::a00:1", "::"} {
-		if publicAddr(net.ParseIP(a)) {
-			t.Errorf("%s is dialed", a)
-		}
-	}
-	for _, a := range []string{"203.0.113.7", "8.8.8.8", "100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1", "192.0.1.1", "2001:db8::1", "2606:4700::1"} {
-		if !publicAddr(net.ParseIP(a)) {
-			t.Errorf("%s is refused", a)
-		}
-	}
-}
-
-// What a challenge holds a server to, fault by fault, and what it does not
-// blame a server for.
-func TestChallenge(t *testing.T) {
-	r := newRig(t)
-	ctx := context.Background()
-	objs := siteContent()
-	st := &store{objs: objs}
-	newCh := func() *Challenge {
-		ch := &Challenge{Ref: st, Bucket: "docs", Host: "www.example.com", Index: "index.html", Error: "404.html", Samples: 12, FirstByte: 2 * time.Second, Private: true}
-		if err := ch.Prepare(ctx); err != nil {
-			t.Fatal(err)
-		}
-		return ch
-	}
-	ch := newCh()
-	if len(ch.keys) != len(objs) {
-		t.Fatalf("%d keys listed of %d", len(ch.keys), len(objs))
-	}
-	// A key no path answers is never drawn: a directory marker, an empty
-	// segment.
-	objs["media/"], objs["a//b.txt"], objs["../up"] = []byte{}, []byte("x"), []byte("y")
-	if marked := newCh(); len(marked.keys) != len(objs)-3 {
-		t.Fatalf("%d keys drawn from, of %d servable", len(marked.keys), len(objs)-3)
-	}
-	delete(objs, "media/")
-	delete(objs, "a//b.txt")
-	delete(objs, "../up")
-	run := func(ch *Challenge, s *server) Result {
-		t.Helper()
-		res, err := ch.Run(ctx, r.serve(s))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res
-	}
-	if res := run(ch, &server{objs: objs, wantHos: "www.example.com"}); !res.Pass() || res.Samples != 12 {
-		t.Fatalf("a good server: %+v", res)
-	}
-	for name, s := range map[string]*server{
-		"wrong bytes": {objs: objs, wrong: true}, "its own validator": {objs: objs, noETag: true},
-		"a plain 404": {objs: objs, plain: true}, "another site's name": {objs: objs, wantHos: "other.example.com"},
-	} {
-		if res := run(ch, s); res.Pass() || res.Samples != 12 || len(res.Failures) != res.Samples-res.Passed {
-			t.Errorf("%s passed: %+v", name, res)
-		}
-	}
-	// Only the absent key fails a server whose one fault is its 404.
-	if res := run(ch, &server{objs: objs, plain: true}); res.Passed != 11 {
-		t.Errorf("a plain 404: %+v", res)
-	}
-	slow := newCh()
-	slow.FirstByte = 20 * time.Millisecond
-	if res := run(slow, &server{objs: objs, delay: 60 * time.Millisecond}); res.Passed != 0 || !strings.Contains(res.Failures[0], "first byte") {
-		t.Errorf("a slow server: %+v", res)
-	}
-	// A server slow enough to outlast its challenge fails the reads not
-	// made, and the challenge ends.
-	short := newCh()
-	short.Budget = 150 * time.Millisecond
-	began := time.Now()
-	if res := run(short, &server{objs: objs, delay: 100 * time.Millisecond}); res.Pass() || res.Samples != 12 || time.Since(began) > 3*time.Second ||
-		!strings.Contains(res.Failures[len(res.Failures)-1], "time ran out") {
-		t.Errorf("a server that outlasts its challenge: %+v after %v", res, time.Since(began))
-	}
-	if b := (&Challenge{Samples: 8, FirstByte: 2 * time.Second}).budget(); b != 96*time.Second {
-		t.Errorf("budget %v", b)
-	}
-	if b := (&Challenge{Samples: 1024, FirstByte: time.Minute}).budget(); b != maxBudget {
-		t.Errorf("budget %v", b)
-	}
-	// One read is a drawn key and nothing else.
-	one := newCh()
-	one.Samples = 1
-	if res := run(one, &server{objs: objs}); !res.Pass() || res.Samples != 1 {
-		t.Errorf("one sample: %+v", res)
-	}
-	// A server that is not there fails every read; an address a publisher
-	// will not dial fails them unread.
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
-	if res, err := ch.Run(ctx, gone.URL); err != nil || res.Passed != 0 || res.Samples != 12 {
-		t.Errorf("a server that is gone: %+v %v", res, err)
-	}
-	public := newCh()
-	public.Private = false
-	s := &server{objs: objs}
-	if res := run(public, s); res.Passed != 0 || s.hits != 0 || !strings.Contains(res.Failures[0], "private") {
-		t.Errorf("a loopback address: %+v, %d reads", res, s.hits)
-	}
-	// The challenger's own store failing is no verdict on the server.
-	st.fail = true
-	if _, err := ch.Run(ctx, r.serve(&server{objs: objs})); err == nil {
-		t.Error("a store that is down gave a verdict")
-	}
-	st.fail = false
-	// One object the store lists and cannot serve is drawn around: the
-	// server is still judged on twelve reads, none of that object.
-	var unreadable string
-	for k := range objs {
-		if k != "index.html" && k != "404.html" {
-			unreadable = k
-			break
-		}
-	}
-	st.bad = map[string]bool{unreadable: true}
-	met := 0
-	for range 200 {
-		res := run(ch, &server{objs: objs, wantHos: "www.example.com"})
-		if !res.Pass() || res.Samples != 12 {
-			t.Fatalf("one unreadable object: %+v", res)
-		}
-		for _, k := range res.Unread {
-			if k != unreadable {
-				t.Fatalf("%s was left unread, the unreadable one is %s", k, unreadable)
-			}
-		}
-		if met += len(res.Unread); met > 0 {
-			break
-		}
-	}
-	if met == 0 {
-		t.Fatal("the unreadable object was never drawn in 200 challenges")
-	}
-	// Every drawn object unreadable: the draws run out and there is no
-	// verdict, and the error says how many draws were lost.
-	st.bad = map[string]bool{}
-	for k := range objs {
-		if k != "index.html" && k != "404.html" {
-			st.bad[k] = true
-		}
-	}
-	only := &Challenge{Ref: st, Bucket: "docs", Host: "www.example.com", Index: "index.html", Error: "404.html", Samples: 12, FirstByte: 2 * time.Second, Private: true}
-	if err := only.Prepare(ctx); err != nil {
-		t.Fatal(err)
-	}
-	only.keys = slices.DeleteFunc(only.keys, func(o web.Object) bool { return !st.bad[o.Key] })
-	if res, err := only.Run(ctx, r.serve(&server{objs: objs, wantHos: "www.example.com"})); err == nil || !strings.Contains(err.Error(), "draws met an object") {
-		t.Fatalf("a store that serves no drawn object gave a verdict: %+v, %v", res, err)
-	}
-	st.bad = nil
-	// A site with no error document: an absent key is a plain 404.
-	none := newCh()
-	none.Error = ""
-	if res := run(none, &server{objs: objs, plain: true}); !res.Pass() {
-		t.Errorf("no error document: %+v", res)
-	}
-	empty := &Challenge{Ref: &store{objs: content{}}, Bucket: "docs", Host: "www.example.com", Samples: 3, FirstByte: time.Second}
-	if err := empty.Prepare(ctx); !errors.Is(err, ErrNoKeys) {
-		t.Errorf("an empty bucket: %v", err)
-	}
-}
-
 // bweb's own server, reading the same store, passes a challenge: the
 // directory path, the error document, whole objects and a range of a large
 // one, each with the store's validator.
@@ -1051,7 +883,7 @@ func TestChallengeAgainstServer(t *testing.T) {
 	}
 	srv := httptest.NewServer(web.NewServer(cfg, st, deny))
 	defer srv.Close()
-	ch := &Challenge{Ref: st, Bucket: "docs", Host: "www.example.com", Index: "index.html", Error: "404.html", Samples: 40, FirstByte: 5 * time.Second, Private: true}
+	ch := &challenge.Challenge{Ref: st, Bucket: "docs", Host: "www.example.com", Index: "index.html", Error: "404.html", Samples: 40, FirstByte: 5 * time.Second, Private: true}
 	if err := ch.Prepare(ctx); err != nil {
 		t.Fatal(err)
 	}
