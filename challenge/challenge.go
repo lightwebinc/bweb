@@ -1,4 +1,16 @@
-package host
+// Package challenge is bweb's serving challenge (docs/spec.md section 7): a
+// handful of ordinary reads of a site at a server's advertised address,
+// each held to what the challenger's own store says the object is. The
+// store is a bstore reader that proves every answer before it gives it
+// (for a publisher, its own gateway), so what a sample is compared with is
+// the site's proven content.
+//
+// A challenger makes one Challenge per site (New, from the site's record,
+// or the struct itself), calls Prepare once, and then Run once per server,
+// with the URL of that server's advertisement (siterec.Advertisement.URL).
+// bweb's hosting race and any other program that audits a site's servers
+// run the same code.
+package challenge
 
 import (
 	"context"
@@ -17,21 +29,38 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lightwebinc/bweb/internal/web"
+	"github.com/lightwebinc/bstore/storerec"
+
 	"github.com/lightwebinc/bweb/siterec"
 )
 
-// A serving challenge (docs/spec.md section 7) is a handful of ordinary
-// reads of a site at a server's advertised address, each held to what the
-// challenger's own store says the object is. The store is the publisher's
-// bstore gateway, which proves every answer before it gives it, so what a
-// sample is compared with is the site's proven content.
-
 // Reference is where a challenger reads what a site's objects are: its
-// own store.
+// own store. bweb's store (a bstore gateway, over S3 or in process) is one.
 type Reference interface {
-	List(ctx context.Context, bucket, after string) ([]web.Object, bool, error)
-	Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*web.Answer, error)
+	// List answers a page of the bucket's objects in key order, after the
+	// key given, and whether there are more.
+	List(ctx context.Context, bucket, after string) ([]Object, bool, error)
+	// Read reads one object (its headers alone with head), with the
+	// request's Range and conditional headers in cond.
+	Read(ctx context.Context, bucket, key string, head bool, cond http.Header) (*Answer, error)
+}
+
+// Object is one object of a listing.
+type Object struct {
+	Key  string
+	ETag string
+	Size uint64
+}
+
+// Answer is a store's answer to one read. Body is never nil; the caller
+// closes it. A Body that is an io.WriterTo is written by it: the store
+// fetches and checks as it writes, and an error from it before its first
+// byte means the read failed with nothing sent.
+type Answer struct {
+	Status int
+	Header http.Header // Content-Type, Content-Length, ETag, Last-Modified, Content-Range, Accept-Ranges
+	Root   string      // the object's closure root, hex, when the store names it
+	Body   io.ReadCloser
 }
 
 // Bounds of a challenge.
@@ -71,9 +100,32 @@ type Challenge struct {
 	// Budget is the most one server's challenge may take; zero is a bound
 	// from the reads and the first-byte bound (budget).
 	Budget time.Duration
+	// Client is the HTTP client samples are read with; nil is NewClient
+	// with Private. A client of the caller's own is used as it is: Private
+	// then has no effect, and the client's own dialer, timeouts and
+	// redirect policy apply.
+	Client *http.Client
 
-	keys   []web.Object
+	keys   []Object
 	client *http.Client
+}
+
+// New is the challenge of a site's record: its bucket, its first host name,
+// its index and error documents. samples is how many reads it makes and
+// firstByte the bound on each one's first byte (a race takes both from its
+// terms, siterec.Terms CheckC and FirstByte).
+func New(ref Reference, site *siterec.Site, samples int, firstByte time.Duration) (*Challenge, error) {
+	if ref == nil {
+		return nil, errors.New("a challenge reads the site's content from a store: no reference given")
+	}
+	bucket, ok := storerec.S3Name(site.Bucket)
+	if !ok {
+		return nil, fmt.Errorf("bucket %s has no S3 name", site.Bucket)
+	}
+	if len(site.Hosts) == 0 {
+		return nil, errors.New("the site names no host")
+	}
+	return &Challenge{Ref: ref, Bucket: bucket, Host: site.Hosts[0], Index: site.Index, Error: site.Error, Samples: samples, FirstByte: firstByte}, nil
 }
 
 // Result is what one challenge found.
@@ -123,8 +175,23 @@ func (c *Challenge) Prepare(ctx context.Context) error {
 	if len(c.keys) == 0 {
 		return ErrNoKeys
 	}
+	c.client = c.Client
+	if c.client == nil {
+		// Private is read at each dial, so it holds as set when Run is.
+		c.client = newClient(func() bool { return c.Private })
+	}
+	return nil
+}
+
+// NewClient is the HTTP client a challenge reads with: a redirect is read
+// as the answer it is, and, unless private, a loopback, private,
+// link-local, shared, reserved or NAT64 address is refused before anything
+// is sent.
+func NewClient(private bool) *http.Client { return newClient(func() bool { return private }) }
+
+func newClient(private func() bool) *http.Client {
 	dial := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
-		if c.Private {
+		if private() {
 			return nil
 		}
 		host, _, err := net.SplitHostPort(address)
@@ -136,13 +203,12 @@ func (c *Challenge) Prepare(ctx context.Context) error {
 		}
 		return nil
 	}}
-	c.client = &http.Client{
+	return &http.Client{
 		Transport: &http.Transport{DialContext: dial.DialContext, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second,
 			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: sampleTimeout, DisableCompression: true},
 		// A redirect is not the object: it is read as the answer it is.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return nil
 }
 
 // notPublic are the address blocks a challenge does not dial beyond the

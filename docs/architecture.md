@@ -122,6 +122,16 @@ flowchart LR
 
 Measured on the lab network: [performance.md](performance.md).
 
+## Public packages
+
+Other programs import these; everything under `internal/` is bweb's own.
+
+| Package | Does |
+| --- | --- |
+| `siterec` | the codec of a site topic's four records, and their admission |
+| `challenge` | the serving challenge ([spec.md](spec.md) section 7): given a site, a reference store, a sample count and an HTTP client, reads a server at its advertised URL and answers how many samples passed. `bweb race` runs it, and so can any other auditor |
+| `module` | bweb's overlay module (`tm_bweb_<site>`, `ls_bweb`), mounted by a Go overlay host |
+
 ## Trust and authority
 
 | Question | Answer |
