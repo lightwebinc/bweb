@@ -5,6 +5,14 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Changed
+
+- bstore v0.36.0: the gateway inside `bweb` keeps small objects it has
+  already checked against their hash in memory, instead of opening and
+  reading a file for each request, and takes shared locks on its read
+  path. On one lab node, small reads went from 86,000 to 116,000 a second
+  for the same CPU.
+
 ## 0.5.1 - 2026-11-25
 
 ### Changed
