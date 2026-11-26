@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.5.2 - 2026-11-26
+
 ### Changed
 
 - bstore v0.36.0: the gateway inside `bweb` keeps small objects it has
