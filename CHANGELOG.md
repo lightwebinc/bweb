@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.6.0 - 2026-11-26
+
 ### Added
 
 - The serving challenge as a public package, `challenge`: another program
