@@ -10,7 +10,7 @@ until 1.0, a minor release may change the configuration.
 - Sites on demand: with the gateway in this process (`store.gateway`)
   configured `read_only`, a site read from its record is served from the
   bucket its record names, added to the gateway when the record names it,
-  with no configuration change and no restart. bstore 0.37.0.
+  with no configuration change and no restart. bstore 0.38.1.
   `bweb_record_polls_total` counts `no_bucket` for a site whose bucket the
   store could not take.
 
