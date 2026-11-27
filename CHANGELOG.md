@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.7.0 - 2026-11-27
+
 ### Added
 
 - `bweb check`, the loopback checker a DNS renderer on the same node asks
