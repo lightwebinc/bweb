@@ -5,24 +5,7 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
-### Added
-
-- `bweb site anchor`: a site's delegation through borg. The owner names
-  delegates as writers of the site's bucket; `site anchor` asks the
-  organization in `publisher.org` afresh whether each holds
-  `bweb/write/<site>`, keeps every signed receipt under the publisher's
-  data, and runs `bstore anchor` (0.39.0) applying only the owner's
-  entries and those of allowed delegates: every other writer the token
-  names is held, one added outside the list included, as is a delegate
-  borg cannot decide for. bstore's exit code is bweb's. No record
-  changes: the site key stays the bucket owner's.
-
-- Sites on demand: with the gateway in this process (`store.gateway`)
-  configured `read_only`, a site read from its record is served from the
-  bucket its record names, added to the gateway when the record names it,
-  with no configuration change and no restart. bstore 0.38.1.
-  `bweb_record_polls_total` counts `no_bucket` for a site whose bucket the
-  store could not take.
+## 0.8.0 - 2026-11-27
 
 ### Changed
 
@@ -36,16 +19,6 @@ until 1.0, a minor release may change the configuration.
   marked published, and publishes again one that the engine does not (an
   engine that lost its state, or a topic that changed), instead of waiting
   for the renewal.
-
-### Added
-
-- `engine.submit`: where a node publishes its advertisements. Set to its
-  overlay bridge's facade, each advertisement is carried on the plane to
-  every engine that takes the site's topic, not only the node's own
-  engine. Lookups still go to `engine.url`.
-
-### Changed
-
 - A node advertising for terms (`host.advertise` `terms`) holds each terms
   record the engine answers to its own chain view: terms whose hosting
   output a mined transaction spent (the race settled or was reclaimed) are
@@ -58,6 +31,28 @@ until 1.0, a minor release may change the configuration.
   this is how a host stops listing a closed race. A node that was away
   for a race's whole deadline no longer learns of the race from the engine
   afterwards; races a node watches already are kept as before.
+
+### Added
+
+- `bweb site anchor`: a site's delegation through borg. The owner names
+  delegates as writers of the site's bucket; `site anchor` asks the
+  organization in `publisher.org` afresh whether each holds
+  `bweb/write/<site>`, keeps every signed receipt under the publisher's
+  data, and runs `bstore anchor` (0.39.0) applying only the owner's
+  entries and those of allowed delegates: every other writer the token
+  names is held, one added outside the list included, as is a delegate
+  borg cannot decide for. bstore's exit code is bweb's. No record
+  changes: the site key stays the bucket owner's.
+- Sites on demand: with the gateway in this process (`store.gateway`)
+  configured `read_only`, a site read from its record is served from the
+  bucket its record names, added to the gateway when the record names it,
+  with no configuration change and no restart. bstore 0.38.1.
+  `bweb_record_polls_total` counts `no_bucket` for a site whose bucket the
+  store could not take.
+- `engine.submit`: where a node publishes its advertisements. Set to its
+  overlay bridge's facade, each advertisement is carried on the plane to
+  every engine that takes the site's topic, not only the node's own
+  engine. Lookups still go to `engine.url`.
 
 ## 0.7.0 - 2026-11-27
 
