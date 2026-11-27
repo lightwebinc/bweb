@@ -107,6 +107,15 @@ func serve() int {
 		fatal("bweb: deny list: %v", err)
 	}
 	handler := web.NewServer(cfg, store, deny)
+	if cfg.Operator != nil {
+		op, err := web.NewOperator(cfg.Operator, cfg.DenyFile)
+		if err != nil {
+			fatal("bweb: %v", err)
+		}
+		handler.Operator, handler.Policy = op, cfg.Operator.Policy
+		log.Printf("bweb: abuse desk: contact %s, reports at %s, %d recognized reporter(s), operator key %x", cfg.Operator.Contact, web.ReportPath,
+			len(cfg.Operator.Recognized), op.Desk.Key.PubKey().Compressed())
+	}
 	var metrics *web.Metrics
 	if cfg.MetricsListen != "" {
 		metrics = web.NewMetrics(version)

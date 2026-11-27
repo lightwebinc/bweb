@@ -2,21 +2,26 @@ package web
 
 import (
 	"bufio"
+	"github.com/lightwebinc/bweb/internal/abuse"
 	"os"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Deny is what a server refuses to serve: a site by its identifier, an
-// object by its closure root, an object by its content hash. One entry a
-// line, "site:<id>", "root:<hex>" or "sha256:<hex>"; blank lines and lines
-// starting with # are skipped. The file is read again when it changes.
+// Deny is what a server refuses to serve: a site by its identifier, every
+// site of an owner key, a host name, an object by its closure root or by
+// its content hash. One entry a line, "site:<id>", "owner:<key>",
+// "host:<name>", "root:<hex>" or "sha256:<hex>", or any of them hashed,
+// "h:<SHA-256 of the entry>", so a list of the worst content can be shared
+// without being a directory of it. Blank lines and anything after a # are
+// skipped. The file is read again when it changes.
 type Deny struct {
-	path string
-	mu   sync.RWMutex
-	set  map[string]bool
-	at   time.Time
+	path   string
+	mu     sync.RWMutex
+	set    map[string]bool
+	hashed bool // the list has h: entries: each check also hashes
+	at     time.Time
 }
 
 // OpenDeny reads a deny list; an empty path is a list that denies nothing.
@@ -39,19 +44,22 @@ func (d *Deny) load() error {
 		return err
 	}
 	set := map[string]bool{}
+	hashed := false
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := strings.ToLower(strings.TrimSpace(sc.Text()))
-		if line == "" || strings.HasPrefix(line, "#") {
+		line, _, _ := strings.Cut(sc.Text(), "#")
+		line = strings.ToLower(strings.TrimSpace(line))
+		if line == "" {
 			continue
 		}
 		set[line] = true
+		hashed = hashed || strings.HasPrefix(line, "h:")
 	}
 	if err := sc.Err(); err != nil {
 		return err
 	}
 	d.mu.Lock()
-	d.set, d.at = set, info.ModTime()
+	d.set, d.hashed, d.at = set, hashed, info.ModTime()
 	d.mu.Unlock()
 	return nil
 }
@@ -81,5 +89,23 @@ func (d *Deny) Has(kind, value string) bool {
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.set[kind+":"+strings.ToLower(value)]
+	if d.set[kind+":"+strings.ToLower(value)] {
+		return true
+	}
+	return d.hashed && d.set[abuse.Hashed(kind, value)]
+}
+
+// Refuses reports what of a site a request reaches is on the list, before
+// the store is asked: the site, its owner, or the name it was asked by.
+// It answers the kind that matched, or "".
+func (d *Deny) Refuses(site *Site, host string) string {
+	switch {
+	case d.Has("site", site.ID):
+		return "site"
+	case d.Has("owner", site.Owner):
+		return "owner"
+	case d.Has("host", host):
+		return "host"
+	}
+	return ""
 }

@@ -443,8 +443,17 @@ starting with `#` are skipped.
 | Entry | Refuses, with `451` |
 | --- | --- |
 | `site:<id>` | a whole site, before the store is asked |
+| `owner:<key>` | every site read from its record whose owner is this key (66 hex digits), before the store is asked. A site with a bucket in the configuration has no owner here |
+| `host:<name>` | a site by the name it was asked by, before the store is asked |
 | `root:<hex>` | an object by its closure root (the gateway's `x-amz-meta-bstore-root`) |
 | `sha256:<hex>` | an object by its content hash, its `ETag` |
+| `h:<hex>` | any entry above by the SHA-256 of its text (`bweb abuse hash -target site:spam_qzkxwlrmbn`), so a list of the worst content can be shared without being a directory of it |
+
+Anything after a `#` is a comment. A refusal is `451` with the operator's
+policy linked (`Link: <policy>; rel="blocked-by"`, RFC 7725) when the
+`operator` block names one, and is counted in `bweb_refused_total{by}`.
+Every answer for a site carries `Bweb-Site: <id>`, so a reporter can name
+what was served.
 
 ```text
 # Refused on this node, 2026-11-23, report 41.
@@ -455,6 +464,64 @@ sha256:87610e722b958af4eaf2c697a4b2088ec51c6a52e9b626852410ea1492e8b255
 The file is re-read when it changes; no restart. It must exist at start. A
 list that cannot be read later leaves the last one in force, and an error page that is on the list is not
 served either. Working with it: [operations.md](operations.md#5-the-deny-list).
+
+## The abuse desk
+
+With an `operator` block the node takes abuse reports itself and keeps a
+signed record of what it did. Policy stays with the operator: nothing here
+binds another node.
+
+```json
+"operator": {
+  "contact": "abuse@node.example",
+  "policy": "https://node.example/abuse-policy",
+  "dir": "/var/lib/bweb/abuse",
+  "key_file": "/etc/bweb/operator.key",
+  "recognized": ["02…a reporter's key"],
+  "reports_per_minute": 10
+}
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `operator.contact` | yes | | the abuse contact, an address or a URL, answered at `/.well-known/bweb/operator` |
+| `operator.policy` | no | | the policy URL, linked from every refusal |
+| `operator.dir` | yes | | reports waiting (`queue/`), decided (`done/`) and the action log (`actions.log`) |
+| `operator.key_file` | yes | | the operator's key, 64 hex digits (`bweb abuse keygen`); it signs every decision |
+| `operator.recognized` | no | | reporter keys whose reports are applied at once; any other waits for the operator |
+| `operator.reports_per_minute` | no | `10` | reports taken from one address a minute; past it `429` |
+| `operator.max_queue` | no | `1000` | reports waiting from reporters not recognized; past it `503` until the operator decides some. A recognized reporter is never refused for it |
+| `operator.trusted_proxies` | no | | the front servers (addresses or CIDRs) whose `X-Forwarded-For` names the reporter's address; behind Caddy or NGINX on loopback, `["127.0.0.1", "::1"]`. From anywhere else the header is not read |
+
+Needs `deny_file`: a refusal is a line appended to it, with the report it
+answers in its comment, and the node reads it again at once. The server and
+the `bweb abuse` commands share the directory under a file lock. A report
+is named by the SHA-256 of what it says, not of its signature, so the same
+report sent again is `known`. Keep `done/` at least 30 days (a report older
+than that is refused anyway), or a decided report sent again is decided
+again. The two routes are answered on every host name the node serves.
+
+| Route | Answers |
+| --- | --- |
+| `GET /.well-known/bweb/operator` | `{"contact", "policy", "report", "operator_key"}` |
+| `POST /.well-known/bweb/report` | a signed report (below), at most 16 KiB: `{"status": "applied" \| "queued" \| "known", "id"}`, or `400` with the reason |
+
+A report is JSON: `version` 1, `reporter` (a compressed key, hex),
+`target` (a deny entry: `site:`, `owner:`, `host:`, `root:` or
+`sha256:`), `category` (phishing, malware, csam, copyright, fraud,
+harassment, spam, other), `evidence` (a reference, at most 2,048 bytes),
+`jurisdiction`, `action` (`refuse`), `created` (Unix seconds, within the
+last 30 days), and `signature`: the reporter's DER signature, hex, over the
+SHA-256 of these lines joined by newlines: `bweb abuse report v1`, the
+version, the reporter, the target, the category, the SHA-256 of the
+evidence in hex, the jurisdiction, the action, the created time.
+`bweb abuse report` writes, signs and sends one.
+
+Each decision is a line of `actions.log`: the time, `refuse` or `decline`,
+the deny entry, the report, its reporter and category, how it was decided
+(`recognized reporter` or `operator`), a note, the policy, and the
+operator's key and signature. `bweb abuse log` prints it and checks every
+signature.
 
 ## Checks at start
 

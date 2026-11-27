@@ -192,7 +192,31 @@ echo "sha256:$etag   # report 41, 2026-11-23" | sudo tee -a /etc/bweb/deny.txt
 
 A `sha256:` entry follows the content, not the name: the same bytes under any
 key or site are refused. Keep a reason on each entry; the file is the node's
-record of what it refused and why.
+record of what it refused and why. `owner:<key>` refuses every site of a
+publisher and `host:<name>` a name; refusals are counted in
+`bweb_refused_total{by}`.
+
+### Reports
+
+With the `operator` block ([configuration.md](configuration.md#the-abuse-desk))
+the node takes signed reports at `/.well-known/bweb/report` and names its
+contact at `/.well-known/bweb/operator`. A reporter you recognize (its key in
+`operator.recognized`) is acted on at once; anyone else's report waits.
+
+```bash
+bweb abuse keygen -out /etc/bweb/operator.key       # once: the key that signs your decisions
+bweb abuse queue -config /etc/bweb/bweb.json        # what waits
+bweb abuse act -config /etc/bweb/bweb.json -report ID -note "checked, phishing kit"
+bweb abuse act -config /etc/bweb/bweb.json -report ID -decline -note "not ours to judge"
+bweb abuse log -config /etc/bweb/bweb.json          # every decision, signatures checked
+```
+
+The procedure, in order: read the report and its evidence; find what it
+names (`Bweb-Site` and `ETag` on the answer name the site and the object);
+decide under your policy; act or decline with a note; answer the reporter
+from your contact. Recognize a reporter only when you would act on its
+reports without reading them, as a trusted flagger. A report is the
+reporter's claim under its key; a refusal is yours under your key.
 
 ## 6. Logs
 

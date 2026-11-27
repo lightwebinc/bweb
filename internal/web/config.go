@@ -38,6 +38,10 @@ type Config struct {
 	// DenyFile is a list of what this server refuses to serve, one entry a
 	// line (see Deny). Optional.
 	DenyFile string `json:"deny_file,omitempty"`
+	// Operator is the abuse desk: a contact, signed reports taken at
+	// /.well-known/bweb/report, recognized reporters applied at once, and a
+	// signed log of every decision. Needs DenyFile.
+	Operator *OperatorConfig `json:"operator,omitempty"`
 	// Engine names the node's own overlay engine, where a site's record is
 	// read from. Required when a site names no bucket.
 	Engine EngineConfig `json:"engine,omitzero"`
@@ -315,6 +319,7 @@ type Site struct {
 	// the record's names are used.
 	Hosts  []string `json:"hosts,omitempty"`
 	Bucket string   `json:"bucket,omitempty"` // the bucket's S3 name; empty to read the site from its record
+	Owner  string   `json:"-"`                // the owner's key, hex, from the site's record (deny list owner: entries)
 	Index  string   `json:"index"`            // the index document suffix, "index.html"
 	Error  string   `json:"error"`            // the error document key, "404.html"; optional
 	Public bool     `json:"public"`           // only a public site is served
@@ -352,6 +357,11 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) check() error {
+	if c.Operator != nil {
+		if err := c.Operator.check(c.DenyFile); err != nil {
+			return err
+		}
+	}
 	if c.Engine.Submit != "" {
 		if u, err := url.Parse(c.Engine.Submit); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("engine.submit is an http or https URL: an engine or an overlay bridge's facade")

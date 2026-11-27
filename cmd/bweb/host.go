@@ -23,10 +23,11 @@ bweb fund -config FILE -blocks N  mine N blocks to the fund address (a regtest c
                                   address and fund take -publisher for the publisher's wallet
 bweb site ...                     mint and update a site's record (bweb site help)
 bweb race ...                     open, run and settle a site's hosting race (bweb race help)
-bweb check -config FILE           the loopback checker a renderer on this node asks (docs/check.md)`
+bweb check -config FILE           the loopback checker a renderer on this node asks (docs/check.md)
+bweb abuse ...                    reports and the operator's desk (bweb abuse help)`
 
 // hostCommands are the commands other than serving.
-var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "race": true, "check": true, "help": true, "version": true}
+var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "race": true, "check": true, "abuse": true, "help": true, "version": true}
 
 // hostCmd runs one of hostCommands.
 func hostCmd(ctx context.Context, args []string, out io.Writer) error {
@@ -43,6 +44,8 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		return raceCmd(ctx, args, out)
 	case "check":
 		return checkCmd(ctx, args, out)
+	case "abuse":
+		return abuseCmd(ctx, args, out)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

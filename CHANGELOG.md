@@ -5,6 +5,31 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- An abuse desk on each node (`operator` block): the operator's contact at
+  `/.well-known/bweb/operator`; signed reports taken at
+  `/.well-known/bweb/report`, bounded per address; a report from a reporter
+  the operator recognizes is applied to the deny list at once, any other
+  waits for `bweb abuse act`; every decision is a line of a log signed by
+  the operator's key, naming the report it answers.
+- `bweb abuse`: `keygen`, `report` (sign and send), `hash`, `queue`, `act`,
+  `log` (signatures checked).
+- Deny list entries `owner:<key>` (every site of a publisher), `host:<name>`
+  and `h:<hex>` (any entry by its hash).
+- Reports are bounded: per address a minute (`reports_per_minute`, the
+  address taken from `X-Forwarded-For` only for `trusted_proxies`) and in
+  number waiting (`max_queue`) for reporters not recognized.
+- A refusal is `451` with the operator's policy linked (RFC 7725) and is
+  counted (`bweb_refused_total{by}`); every answer for a site names it
+  (`Bweb-Site`).
+
+### Fixed
+
+- A deny list line with a comment after the entry (`sha256:<hex>  # report
+  41`, as the operations guide shows) was read as a whole and refused
+  nothing. Anything after `#` is now a comment.
+
 ## 0.8.1 - 2026-11-27
 
 ### Fixed
