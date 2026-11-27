@@ -70,6 +70,7 @@ func serve() int {
 		Instrument(*web.Metrics)
 	}
 	where := cfg.Store.Endpoint
+	var gws *web.GatewayStore
 	if cfg.Store.Gateway != "" {
 		g, err := web.NewGatewayStore(context.Background(), cfg.Store, log.Printf)
 		if err != nil {
@@ -88,7 +89,7 @@ func serve() int {
 				fatal("bweb: site %s reads bucket %s, which the gateway configuration %s does not name", site.ID, site.Bucket, cfg.Store.Gateway)
 			}
 		}
-		store, where = g, "the gateway in this process ("+cfg.Store.Gateway+")"
+		store, where, gws = g, "the gateway in this process ("+cfg.Store.Gateway+")", g
 	} else {
 		s, err := web.NewS3Store(cfg.Store)
 		if err != nil {
@@ -124,6 +125,9 @@ func serve() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	rec := web.NewRecords(cfg, handler)
+	if rec != nil && gws != nil {
+		rec.AddBucket = gws.AddBucket // sites on demand
+	}
 	if rec != nil {
 		log.Printf("bweb: %d site(s) read from their records at %s", len(rec.Sites()), cfg.Engine.URL)
 		go rec.Run(ctx)

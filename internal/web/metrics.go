@@ -70,7 +70,7 @@ func NewMetrics(version string) *Metrics {
 		}
 		return m.storeInFlight()
 	})
-	m.recordPolls = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bweb_record_polls_total", Help: "Reads of a site's record from the engine, by result: served, no_token, error."}, []string{"result"})
+	m.recordPolls = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bweb_record_polls_total", Help: "Reads of a site's record from the engine, by result: served, no_token, no_bucket (the node's store could not take the record's bucket), error."}, []string{"result"})
 	m.sitesServed = prometheus.NewGauge(prometheus.GaugeOpts{Name: "bweb_record_sites_served", Help: "Record sites served now."})
 	m.ads = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bweb_advertisements_total", Help: "Advertisement events: minted, mined, published, dropped."}, []string{"event"})
 	m.walletSats = prometheus.NewGauge(prometheus.GaugeOpts{Name: "bweb_wallet_satoshis", Help: "The host wallet's coin."})

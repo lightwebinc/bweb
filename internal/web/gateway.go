@@ -35,6 +35,18 @@ func NewGatewayStore(ctx context.Context, c StoreConfig, logf func(string, ...an
 // Buckets are the S3 names of the buckets the gateway serves.
 func (s *GatewayStore) Buckets() []string { return s.g.Buckets() }
 
+// AddBucket has the gateway serve a record's bucket (Records'
+// AddBucket): a site whose record names this node, with no configuration
+// change. The gateway compares the whole chain (bucket, owner, id): one it
+// serves already is no change, on any gateway; another chain under the
+// same S3 name is refused, so a record cannot borrow a served bucket's
+// name; a new bucket needs the gateway configured read_only (bstore
+// 0.38.1).
+func (s *GatewayStore) AddBucket(bucket, owner, id string) error {
+	_, err := s.g.AddBucket(gateway.Bucket{Bucket: bucket, Owner: owner, ID: id})
+	return err
+}
+
 // Close stops the gateway.
 func (s *GatewayStore) Close() error { return s.g.Close() }
 
