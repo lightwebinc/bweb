@@ -329,3 +329,31 @@ func TestSiteLargeRecord(t *testing.T) {
 	}
 	r.unspent(h)
 }
+
+// An engine that took the latest token and no longer answers it (it lost
+// its state, or the site's topic changed) is sent it again by the next
+// publish; one that answers it is not.
+func TestPublishResendsWhatTheEngineLost(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	p, h := r.publisher()
+	defer h.Close()
+	site, err := p.Mint(ctx, docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := len(r.took())
+	if err := p.Advance(ctx, site); err != nil || len(r.took()) != sent {
+		t.Fatalf("an engine that answers the token was sent it again: %v, %d submissions", err, len(r.took())-sent)
+	}
+	r.eng.tokens[site] = "" // the engine lost it
+	if err := p.Advance(ctx, site); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.took()) != sent+1 {
+		t.Fatalf("not sent again: %d submissions after the loss", len(r.took())-sent)
+	}
+	if st, _ := p.Site(site); len(st.Taken) != 1 {
+		t.Fatalf("taken after the resend: %v", st.Taken)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -544,7 +545,15 @@ func (p *Publisher) submit(ctx context.Context, site string, st *SiteState) erro
 	var missing []string
 	for _, e := range p.engines {
 		if contains(st.Taken, e) {
-			continue
+			// Taken before: held to what the engine answers now, so an
+			// engine that lost its state, or a site topic that changed,
+			// is sent the token again. One that cannot be asked counts as
+			// holding it, as before.
+			if held, err := p.engineHolds(ctx, e, site, st.Token.Txid); err != nil || held {
+				continue
+			}
+			st.Taken = slices.DeleteFunc(st.Taken, func(x string) bool { return x == e })
+			p.Logf("site %s: %s no longer answers token %s; sending it again", site, e, st.Token.Txid)
 		}
 		if err := p.submitTo(ctx, e, site, st.Token.Txid, beef); err != nil {
 			missing = append(missing, fmt.Sprintf("%s: %v", e, err))
@@ -573,18 +582,32 @@ func (p *Publisher) submitTo(ctx context.Context, engine, site, txid string, bee
 	if len(res.Admitted) > 0 {
 		return nil
 	}
-	answers, err := lookup.Query(ctx, nil, engine, lookup.Question{Service: siterec.LookupService, Query: map[string]string{"kind": "site", "site": site}})
+	held, err := p.engineHolds(ctx, engine, site, txid)
 	if err != nil {
 		return fmt.Errorf("it admitted nothing, and asking for the site: %w", err)
+	}
+	if held {
+		return nil
+	}
+	return errors.New("it admitted nothing and does not answer the token (does it carry the site's topic?)")
+}
+
+// engineHolds reports whether engine answers txid as the site's token.
+func (p *Publisher) engineHolds(ctx context.Context, engine, site, txid string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	answers, err := lookup.Query(ctx, nil, engine, lookup.Question{Service: siterec.LookupService, Query: map[string]string{"kind": "site", "site": site}})
+	if err != nil {
+		return false, err
 	}
 	if len(answers) > 0 {
 		for _, o := range answers[0].Answer.Outputs {
 			if t, err := transaction.NewTransactionFromBEEF(o.Beef); err == nil && t.TxID().String() == txid {
-				return nil
+				return true, nil
 			}
 		}
 	}
-	return errors.New("it admitted nothing and does not answer the token (does it carry the site's topic?)")
+	return false, nil
 }
 
 func contains(a []string, s string) bool {
