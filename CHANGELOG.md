@@ -14,8 +14,11 @@ until 1.0, a minor release may change the configuration.
   advertising, and paying for renewals, as long as the engine listed the
   terms.
 - The module's `terms` lookup no longer answers terms past their deadline
-  by the host's headers (read at most every 10 s). A settlement carries no
-  record a host admits, so this is how a host stops listing a closed race.
+  by the host's headers (read at most every 10 s), the height from which
+  the owner may reclaim. A settlement carries no record a host admits, so
+  this is how a host stops listing a closed race. A node that was away
+  for a race's whole deadline no longer learns of the race from the engine
+  afterwards; races a node watches already are kept as before.
 
 ## 0.7.0 - 2026-11-27
 

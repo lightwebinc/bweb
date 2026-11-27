@@ -64,10 +64,11 @@ type Service struct {
 	// Tip is the header source's height, which tells terms past their
 	// deadline from open ones; nil (or an answer that fails) filters none.
 	// It is read at most every tipEvery.
-	Tip   func(context.Context) (uint32, error)
-	tipMu sync.Mutex
-	tipAt time.Time
-	tipH  uint32
+	Tip        func(context.Context) (uint32, error)
+	tipMu      sync.Mutex
+	tipAt      time.Time // last read, answered or not
+	tipH       uint32    // last height answered
+	refreshing bool      // a read in flight: others take tipH meanwhile
 
 	mu      sync.Mutex
 	rows    map[transaction.Outpoint]*row
@@ -520,25 +521,33 @@ func (s *Service) Lookup(ctx context.Context, q *lookup.LookupQuestion) (*lookup
 // tipEvery is how often the header source's height is read for terms.
 const tipEvery = 10 * time.Second
 
-// height is the header source's height, read at most every tipEvery; 0
-// when there is none or it does not answer, which filters no terms.
+// height is the header source's height, read at most every tipEvery
+// whether it answers or not, by one lookup at a time: the others take the
+// last height answered meanwhile, so a header source that hangs costs one
+// lookup a wait and never queues the rest. 0 when none has answered, which
+// filters no terms.
 func (s *Service) height(ctx context.Context) uint32 {
 	if s.Tip == nil {
 		return 0
 	}
 	s.tipMu.Lock()
-	defer s.tipMu.Unlock()
-	if !s.tipAt.IsZero() && s.now().Sub(s.tipAt) < tipEvery {
-		return s.tipH
+	if s.refreshing || (!s.tipAt.IsZero() && s.now().Sub(s.tipAt) < tipEvery) {
+		h := s.tipH
+		s.tipMu.Unlock()
+		return h
 	}
+	s.refreshing = true
+	s.tipMu.Unlock()
 	tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	h, err := s.Tip(tctx)
-	if err != nil {
-		return s.tipH
+	cancel()
+	s.tipMu.Lock()
+	defer s.tipMu.Unlock()
+	s.refreshing, s.tipAt = false, s.now()
+	if err == nil {
+		s.tipH = h
 	}
-	s.tipH, s.tipAt = h, s.now()
-	return h
+	return s.tipH
 }
 
 // answer is the rows of a question about one site, tip the chain's height
@@ -567,11 +576,12 @@ func (s *Service) answer(q Query, site [32]byte, tip uint32) ([]*row, error) {
 			if h := s.rows[r.hosting]; h == nil || h.spent {
 				continue
 			}
-			// Past its deadline the race is over whatever its hosting
-			// output shows here: the owner may reclaim it, and a
-			// settlement or reclaim carries no record a host admits, so
-			// this is how a host stops answering a closed race at all.
-			if tip > 0 && r.height > 0 && uint64(tip) > uint64(r.height)+uint64(r.terms.Deadline) {
+			// At its deadline the race is over whatever its hosting output
+			// shows here: no run settles it any more and the owner may
+			// reclaim it (the race client's rule), and a settlement or
+			// reclaim carries no record a host admits, so this is how a
+			// host stops answering a closed race at all.
+			if tip > 0 && r.height > 0 && uint64(tip) >= uint64(r.height)+uint64(r.terms.Deadline) {
 				continue
 			}
 			rows = append(rows, r)
