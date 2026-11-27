@@ -336,7 +336,14 @@ func (a *Advertiser) due(ctx context.Context, site string, ad *Ad) (*due, error)
 	return &due{site: site, prev: ad, until: now + uint64(a.cfg.TermSeconds)}, nil //nolint:gosec // checked positive
 }
 
-// termsOpen asks the engine whether the site has hosting terms open.
+// termsOpen asks the engine whether the site has hosting terms open, and
+// holds each answer to the host's own chain view. An engine never learns
+// that a race settled or was reclaimed (a payment carries no bweb record,
+// spec section 8), so terms it answers may be closed: terms whose hosting
+// output the chain shows spent by a mined transaction are not open. Terms
+// the chain cannot answer for, or an answer that does not read as terms,
+// count as open, as the engine's word did before: a host that cannot ask
+// goes on advertising rather than dropping out of a race.
 func (a *Advertiser) termsOpen(ctx context.Context, site string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -344,7 +351,40 @@ func (a *Advertiser) termsOpen(ctx context.Context, site string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return len(answers) > 0 && len(answers[0].Answer.Outputs) > 0, nil
+	if len(answers) == 0 {
+		return false, nil
+	}
+	for _, o := range answers[0].Answer.Outputs {
+		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
+		if err != nil {
+			return true, nil
+		}
+		t, _, err := siterec.ReadTerms(tx)
+		if err != nil {
+			return true, nil
+		}
+		if closed, err := a.hostingSpent(ctx, tx.TxID().String(), t.Vout); err != nil || !closed {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// hostingSpent reports whether a mined transaction spent a hosting output:
+// the race it funded settled or was reclaimed. A spend not mined yet is
+// not known, and an error.
+func (a *Advertiser) hostingSpent(ctx context.Context, txid string, vout uint32) (bool, error) {
+	if a.h.View == nil || a.h.View.Chain == nil {
+		return false, errors.New("no chain view")
+	}
+	by, err := a.h.View.Chain.Spender(ctx, txid, vout)
+	if err != nil || by == "" {
+		return false, err
+	}
+	if mp, _, err := a.h.View.Chain.Proof(ctx, by); err != nil || mp == nil {
+		return false, fmt.Errorf("spent by %s, which has not mined", by)
+	}
+	return true, nil
 }
 
 // item is one advertisement of a transaction being built.

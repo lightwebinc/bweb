@@ -350,7 +350,7 @@ takes a site's records as they are published, through interest.
 | `site` | the site's latest unspent token: its settings. None once its latest token is spent otherwise than by a successor (closed) |
 | `tokens` | every token the host holds of the site, by seq |
 | `host` | the latest token of each public site whose record names the host, by block. A name in a site record is a claim, not ownership: a server binds a name to a site by its own configuration |
-| `terms` | terms whose `owner` is the site's owner and whose hosting output is unspent: the open races |
+| `terms` | terms whose `owner` is the site's owner, whose hosting output the host does not hold spent, and whose `deadline` has not come by the host's headers (the tip is below the output's height plus `deadline`, the height from which its owner may reclaim it): the open races as far as a host can know. A settlement or a reclaim carries no record a host admits (section 8), so a host learns that a race closed early only from the chain; a node holds each answer to its own chain view before it advertises for terms |
 | `ads` | unspent advertisements for the site, not expired, by first sight |
 | `outcomes` | outcomes for the site, newest first; with `ad`, of that advertisement |
 | `ad-chain` | freeform: an advertisement's first in its renewals (`first`, `firstHeight`), its own block, whether it is spent and what renewed it |

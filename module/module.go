@@ -138,6 +138,7 @@ func Mount(host bmodule.Host, c *Config, hdrs chaintracker.ChainTracker, now fun
 		headersLine = "supplied"
 	}
 	ls := NewService(host, now)
+	ls.Tip = hdrs.CurrentHeight
 	m.Gauge("bweb_sites", func() float64 { return float64(ls.Sites()) })
 	for _, claim := range []siterec.Claim{siterec.ClaimSite, siterec.ClaimTerms, siterec.ClaimHosting, siterec.ClaimAd, siterec.ClaimOutcome} {
 		claim := claim

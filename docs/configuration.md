@@ -420,12 +420,16 @@ bweb: site <id>: paid 12600 satoshis at rank 1 by race <race id> (<txid>.0)
 
 The races watched and the payments taken are kept in `ads.json`.
 
-One limit today: a settlement or a reclaim carries no record, so no engine
-is told that a race's hosting output is spent, and an engine goes on
-listing the race's terms as open. A node with `host.advertise` `terms`
-therefore keeps a site advertised after its race has settled. The race
-itself does not depend on it: the publisher's client and a node's payment
-watch both ask the chain, not the engine, what is spent.
+A settlement or a reclaim carries no record, so no engine is told that a
+race's hosting output is spent. Two things close the gap. A node with
+`host.advertise` `terms` holds each terms record the engine answers to its
+own chain view (`host.chain`): terms whose hosting output a mined
+transaction spent are not open, so the node stops advertising once the race
+settles. And an engine stops answering terms once their deadline has passed
+by its headers. When the chain cannot answer, the node counts the terms as
+open, as before. The race itself never depended on the engine: the
+publisher's client and a node's payment watch both ask the chain what is
+spent.
 
 ## The deny list
 

@@ -186,6 +186,42 @@ func TestTerms(t *testing.T) {
 	n.spend(transaction.Outpoint{Txid: *tx.TxID(), Index: 0}, tx) // the race settled or reclaimed
 	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}))
 
+	// Terms past their deadline are not answered, though nothing a host
+	// admits spends their hosting output: a settlement or a reclaim carries
+	// no record.
+	short := r.Terms()
+	short.Deadline = 2
+	tx3, beef3 := r.TermsTx(short, r.Owner)
+	n.submit(tx3, beef3, nil)
+	op3 := transaction.Outpoint{Txid: *tx3.TxID(), Index: 1}
+	n.m.LS.tipAt = time.Time{}
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}), op3)
+	mine := func() {
+		filler := transaction.NewTransaction()
+		filler.AddInput(sitetest.Coin(9))
+		r.C.Mine(filler)
+	}
+	mine() // the tip is the terms' height plus 1: still open
+	n.m.LS.tipAt = time.Time{}
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}), op3)
+	mine()                                                              // plus 2, the deadline: the owner may reclaim, and it is closed
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}), op3) // the tip is read at most every 10 s
+	n.m.LS.tipAt = time.Time{}
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}))
+
+	// A header source that fails filters nothing, and is asked again only
+	// after the interval, answered or not.
+	calls := 0
+	n.m.LS.Tip = func(context.Context) (uint32, error) { calls++; return 0, errors.New("down") }
+	n.m.LS.tipAt, n.m.LS.tipH = time.Time{}, 0
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}), op3)
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}), op3)
+	if calls != 1 {
+		t.Fatalf("a failing header source asked %d times in one interval", calls)
+	}
+	n.m.LS.Tip, n.m.LS.tipAt = r.C.CurrentHeight, time.Time{}
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}))
+
 	// Terms by another key are admitted on their own bytes, but are not
 	// the site's.
 	stranger := sitetest.NewParty(t, 12)

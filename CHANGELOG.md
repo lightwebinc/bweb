@@ -5,6 +5,21 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Changed
+
+- A node advertising for terms (`host.advertise` `terms`) holds each terms
+  record the engine answers to its own chain view: terms whose hosting
+  output a mined transaction spent (the race settled or was reclaimed) are
+  not open, so it stops advertising once its race closes. Before, it went on
+  advertising, and paying for renewals, as long as the engine listed the
+  terms.
+- The module's `terms` lookup no longer answers terms past their deadline
+  by the host's headers (read at most every 10 s), the height from which
+  the owner may reclaim. A settlement carries no record a host admits, so
+  this is how a host stops listing a closed race. A node that was away
+  for a race's whole deadline no longer learns of the race from the engine
+  afterwards; races a node watches already are kept as before.
+
 ## 0.7.0 - 2026-11-27
 
 ### Added
