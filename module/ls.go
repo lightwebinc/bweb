@@ -70,6 +70,11 @@ type Service struct {
 	tipH       uint32    // last height answered
 	refreshing bool      // a read in flight: others take tipH meanwhile
 
+	// topics are the sites this service answers for, by topic name: a
+	// topic carries only a prefix of its site's id (siterec.TopicIDHex),
+	// so the full id comes from the sites the module mounts.
+	topics map[string][32]byte
+
 	mu      sync.Mutex
 	rows    map[transaction.Outpoint]*row
 	bySite  map[[32]byte]map[transaction.Outpoint]*row
@@ -88,7 +93,7 @@ func NewService(host bmodule.Host, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{host: host, now: now, rows: map[transaction.Outpoint]*row{}, bySite: map[[32]byte]map[transaction.Outpoint]*row{}}
+	return &Service{host: host, now: now, topics: map[string][32]byte{}, rows: map[transaction.Outpoint]*row{}, bySite: map[[32]byte]map[transaction.Outpoint]*row{}}
 }
 
 // Counts is what the index holds, by claim.
@@ -234,9 +239,9 @@ func height(h uint32) uint64 {
 
 // index reads one admitted output and files it. The caller holds s.mu.
 func (s *Service) index(ctx context.Context, op transaction.Outpoint, topic string, beef []byte, spent bool) error {
-	site, ok := siterec.TopicSite(topic)
+	site, ok := s.topics[topic]
 	if !ok {
-		return fmt.Errorf("not a bweb topic: %s", topic)
+		return fmt.Errorf("not the topic of a site this service answers for: %s", topic)
 	}
 	if old := s.rows[op]; old != nil {
 		// Admitted again (two submissions raced past the engine's duplicate
@@ -376,7 +381,7 @@ func (s *Service) storedAd(ctx context.Context, op transaction.Outpoint, topic s
 		return nil
 	}
 	r := &row{op: op, claim: siterec.ClaimAd, ad: ad, spent: true, first: op}
-	r.site, _ = siterec.TopicSite(topic)
+	r.site = s.topics[topic]
 	if tx.MerklePath != nil {
 		r.height = tx.MerklePath.BlockHeight
 	}

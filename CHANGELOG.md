@@ -7,6 +7,26 @@ until 1.0, a minor release may change the configuration.
 
 ### Changed
 
+- **A site's topic is `tm_bweb_` and the first 56 hex digits of its id**
+  (64 bytes), not the whole id (72): the plane's object format carries a
+  topic of at most 64 bytes, so until now no bweb record could cross the
+  plane. Engines, nodes and publishers must all run this version; records
+  published under the old topics are submitted again (`bweb site publish`;
+  a node publishes its advertisements again by itself, below).
+- A node checks, once a start, that its engine lists each advertisement it
+  marked published, and publishes again one that the engine does not (an
+  engine that lost its state, or a topic that changed), instead of waiting
+  for the renewal.
+
+### Added
+
+- `engine.submit`: where a node publishes its advertisements. Set to its
+  overlay bridge's facade, each advertisement is carried on the plane to
+  every engine that takes the site's topic, not only the node's own
+  engine. Lookups still go to `engine.url`.
+
+### Changed
+
 - A node advertising for terms (`host.advertise` `terms`) holds each terms
   record the engine answers to its own chain view: terms whose hosting
   output a mined transaction spent (the race settled or was reclaimed) are

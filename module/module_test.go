@@ -1,6 +1,7 @@
 package module
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -337,7 +338,7 @@ func TestRefusalRaised(t *testing.T) {
 	r := sitetest.NewRig(t)
 	n := newNode(t, r)
 	_, beef := r.Token(r.SiteRecord(0, [32]byte{}), r.Tree, 0)
-	tm, err := NewTopicManager(siterec.TopicPrefix+strings.Repeat("ab", 32), n.h, r.C, siterec.DefaultMaxBEEF)
+	tm, err := NewTopicManager([32]byte(bytes.Repeat([]byte{0xab}, 32)), n.h, r.C, siterec.DefaultMaxBEEF)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +361,7 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Module.Topics) != 2 || m.Module.Topics[siterec.TopicPrefix+b] == nil || m.Module.Lookups[siterec.LookupService] == nil {
+	if len(m.Module.Topics) != 2 || m.Module.Topics[siterec.TopicPrefix+b[:siterec.TopicIDHex]] == nil || m.Module.Lookups[siterec.LookupService] == nil {
 		t.Fatalf("%v", m.Module.Topics)
 	}
 	for _, bad := range []map[string]string{
@@ -368,7 +369,7 @@ func TestConfig(t *testing.T) {
 		{"BWEB_SITES": a},
 		{"BWEB_SITES": a, "BWEB_HEADERS_URL": "ftp://h"},
 		{"BWEB_SITES": a, "BWEB_HEADERS_URL": "http://h", "BWEB_MAX_BEEF": "1000"},
-		{"BWEB_SITES": a, "BWEB_HEADERS_URL": "http://h", "OVERLAY_SYNC_PEERS": siterec.TopicPrefix + a + "=http://peer"},
+		{"BWEB_SITES": a, "BWEB_HEADERS_URL": "http://h", "OVERLAY_SYNC_PEERS": siterec.TopicPrefix + a[:siterec.TopicIDHex] + "=http://peer"},
 	} {
 		if _, err := New(h, env(bad)); err == nil {
 			t.Fatalf("accepted %v", bad)

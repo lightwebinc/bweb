@@ -9,10 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,14 +120,14 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"`+topic+`":{"outputsToAdmit":[],"coinsToRetain":[]}}`)
 			return
 		}
-		site, ok := siterec.TopicSite(topic)
-		if !ok {
-			http.Error(w, "topic", http.StatusBadRequest)
-			return
-		}
 		tx, err := transaction.NewTransactionFromBEEF(body)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		site, ok := siteOfTopic(tx, topic)
+		if !ok {
+			http.Error(w, "topic", http.StatusBadRequest)
 			return
 		}
 		// The inputs the topic holds: an advertisement this one renews.
@@ -273,7 +276,7 @@ func TestAdvertise(t *testing.T) {
 	if !ok || ad.BumpHex == "" || !ad.Published || ad.Coin != nil || ad.Expiry != uint64(r.now.Unix())+86400 {
 		t.Fatalf("after a pass with terms: %+v (logs %v)", ad, r.logs)
 	}
-	if got := r.took(); len(got) != 1 || got[0] != "tm_bweb_"+siteA+" "+ad.Txid {
+	if got := r.took(); len(got) != 1 || got[0] != siteTopic(siteA)+" "+ad.Txid {
 		t.Fatalf("published %v", got)
 	}
 	// What the chain mined says what the configuration says, under the
@@ -324,7 +327,7 @@ func TestAdvertise(t *testing.T) {
 	if ads[siteA].Txid != ad3.Txid || !ads[siteB].Published {
 		t.Fatalf("after the served set changed: %+v", ads)
 	}
-	if got := r.took(); len(got) != 4 || !strings.HasPrefix(got[3], "tm_bweb_"+siteB+" ") {
+	if got := r.took(); len(got) != 4 || !strings.HasPrefix(got[3], siteTopic(siteB)+" ") {
 		t.Fatalf("published %v", got)
 	}
 	r.unspent(h)
@@ -598,7 +601,8 @@ func pushdropFields(t *testing.T, o *transaction.TransactionOutput) [][]byte {
 func sites(n int) []string {
 	out := make([]string, n)
 	for i := range out {
-		out[i] = fmt.Sprintf("%064x", 0xb0b0_0000+i)
+		// Distinct in their leading digits: a topic carries the first 56.
+		out[i] = fmt.Sprintf("%08x%056x", 0xb0b0_0000+i, 0)
 	}
 	return out
 }
@@ -634,7 +638,7 @@ func TestAdvertiseBatch(t *testing.T) {
 		t.Fatalf("published %v", got)
 	}
 	for i, s := range r.served {
-		if got[i] != "tm_bweb_"+s+" "+first {
+		if got[i] != siteTopic(s)+" "+first {
 			t.Fatalf("published %v", got)
 		}
 	}
@@ -943,4 +947,89 @@ func TestAdvertiseBatchRefusedOneUnknown(t *testing.T) {
 		t.Fatalf("the site that waited was not advertised afresh")
 	}
 	r.unspent(h)
+}
+
+// With Submit set (an overlay bridge's facade), the advertisement is
+// published there and not to the engine directly; the engine is still what
+// it is asked about.
+func TestAdvertiseSubmitElsewhere(t *testing.T) {
+	r := newRig(t)
+	a, h := r.advertiser()
+	defer h.Close()
+	ctx := context.Background()
+	r.served = []string{siteA}
+	r.eng.terms[siteA] = true
+	target, _ := url.Parse(r.engURL)
+	var hits atomic.Int32
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	facade := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/submit" {
+			hits.Add(1)
+		}
+		proxy.ServeHTTP(w, q)
+	}))
+	defer facade.Close()
+	a.Submit = facade.URL
+	a.Pass(ctx)
+	ad, ok := a.Ads()[siteA]
+	if !ok || !ad.Published {
+		t.Fatalf("not published: %+v (logs %v)", ad, r.logs)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("%d submissions through the facade, want 1", hits.Load())
+	}
+}
+
+// siteOfTopic finds the site a submission's topic names: a topic carries
+// only a prefix of the site id (siterec.TopicIDHex), and every bweb record
+// carries the full id, so the id is the 32 bytes of an output whose topic
+// is the one submitted to. A test engine's shortcut: a real one is told
+// its sites.
+func siteOfTopic(tx *transaction.Transaction, topic string) ([32]byte, bool) {
+	for _, o := range tx.Outputs {
+		if o.LockingScript == nil {
+			continue
+		}
+		b := []byte(*o.LockingScript)
+		for i := 0; i+32 <= len(b); i++ {
+			if c := [32]byte(b[i : i+32]); siterec.Topic(c) == topic {
+				return c, true
+			}
+		}
+	}
+	return [32]byte{}, false
+}
+
+// A published advertisement its engine no longer lists (the engine lost
+// its state, or the site's topic changed) is published again after a
+// restart, not left until its renewal; one the engine lists is not.
+func TestAdvertiseRepublishesWhatTheEngineLost(t *testing.T) {
+	r := newRig(t)
+	a, h := r.advertiser()
+	ctx := context.Background()
+	r.served = []string{siteA}
+	r.eng.terms[siteA] = true
+	a.Pass(ctx)
+	ad, ok := a.Ads()[siteA]
+	if !ok || !ad.Published || len(r.took()) != 1 {
+		t.Fatalf("first pass: %+v %v", ad, r.took())
+	}
+	h.Close()
+	a2, h2 := r.advertiser() // a restart, the engine still holding it
+	a2.Pass(ctx)
+	if n := len(r.took()); n != 1 {
+		t.Fatalf("republished what the engine lists: %d submissions", n)
+	}
+	h2.Close()
+	r.eng.beefs[siteA] = nil // the engine lost it
+	a3, h3 := r.advertiser()
+	defer h3.Close()
+	a3.Pass(ctx)
+	if got := r.took(); len(got) != 2 || got[1] != siteTopic(siteA)+" "+ad.Txid {
+		t.Fatalf("not published again: %v (logs %v)", got, r.logs)
+	}
+	a3.Pass(ctx)
+	if n := len(r.took()); n != 2 {
+		t.Fatalf("published again on a later pass: %d", n)
+	}
 }

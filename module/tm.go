@@ -43,12 +43,9 @@ var (
 	_ bmodule.InputIdentifier = (*TopicManager)(nil)
 )
 
-// NewTopicManager makes the manager of one site's topic.
-func NewTopicManager(topic string, host bmodule.Host, headers chaintracker.ChainTracker, maxBEEF int) (*TopicManager, error) {
-	site, ok := siterec.TopicSite(topic)
-	if !ok {
-		return nil, fmt.Errorf("bweb: %s is not tm_bweb_ and a site id in lower-case hex", topic)
-	}
+// NewTopicManager makes the manager of one site's topic, siterec.Topic(site).
+func NewTopicManager(site [32]byte, host bmodule.Host, headers chaintracker.ChainTracker, maxBEEF int) (*TopicManager, error) {
+	topic := siterec.Topic(site)
 	if maxBEEF < siterec.DefaultMaxBEEF {
 		return nil, fmt.Errorf("bweb: a BEEF bound of %d is below %d", maxBEEF, siterec.DefaultMaxBEEF)
 	}

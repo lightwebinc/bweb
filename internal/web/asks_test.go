@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/lightwebinc/bweb/siterec"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,7 +51,7 @@ func TestTopicAsks(t *testing.T) {
 	if first.a.ID != "bweb-"+id || first.a.TTL != 600*time.Second || first.a.URL != "http://127.0.0.1:8280" {
 		t.Fatalf("%+v", first.a)
 	}
-	if want := (map[string][]string{"OVERLAY_TOPICS": {"tm_bweb_" + id}, "BWEB_SITES": {id}}); !reflect.DeepEqual(first.a.Settings, want) {
+	if want := (map[string][]string{"OVERLAY_TOPICS": {"tm_bweb_" + id[:siterec.TopicIDHex]}, "BWEB_SITES": {id}}); !reflect.DeepEqual(first.a.Settings, want) {
 		t.Fatalf("first ask %v", first.a.Settings)
 	}
 
@@ -63,7 +64,7 @@ func TestTopicAsks(t *testing.T) {
 	}
 	served := "docs_kqjfmxqhtp:" + hex.EncodeToString(r.Owner.ID) + ":" + hex.EncodeToString(s0.BucketID[:])
 	want := map[string][]string{
-		"OVERLAY_TOPICS": {"tm_bweb_" + id, "tm_bstore_docs_kqjfmxqhtp", "tm_bstoreblob_docs_kqjfmxqhtp"},
+		"OVERLAY_TOPICS": {"tm_bweb_" + id[:siterec.TopicIDHex], "tm_bstore_docs_kqjfmxqhtp", "tm_bstoreblob_docs_kqjfmxqhtp"},
 		"BWEB_SITES":     {id},
 		"BSTORE_BUCKETS": {"docs_kqjfmxqhtp"},
 		"BSTORE_SERVED":  {served},
@@ -143,7 +144,7 @@ func TestTopicAskOnTheWire(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	settings, _ := got["settings"].(map[string]any)
-	if !reflect.DeepEqual(settings["OVERLAY_TOPICS"], []any{"tm_bweb_" + id}) || !reflect.DeepEqual(settings["BWEB_SITES"], []any{id}) || len(settings) != 2 {
+	if !reflect.DeepEqual(settings["OVERLAY_TOPICS"], []any{"tm_bweb_" + id[:siterec.TopicIDHex]}) || !reflect.DeepEqual(settings["BWEB_SITES"], []any{id}) || len(settings) != 2 {
 		t.Fatalf("%v", settings)
 	}
 }

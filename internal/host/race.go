@@ -468,7 +468,7 @@ func (r *Racer) advanceTerms(ctx context.Context, id string, rc *Race) error {
 func (r *Racer) submitRecord(ctx context.Context, engine, site, kind, txid string, beef []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := (&publish.Facade{Base: engine}).Submit(ctx, siterec.TopicPrefix+site, beef)
+	res, err := (&publish.Facade{Base: engine}).Submit(ctx, siteTopic(site), beef)
 	if err != nil {
 		return err
 	}

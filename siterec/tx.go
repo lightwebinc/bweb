@@ -29,7 +29,8 @@ const (
 	// that pays for its advertisements is sent.
 	KeyFund = "fund"
 
-	// TopicPrefix and the site id in lower-case hex name a site's topic.
+	// TopicPrefix and the first TopicIDHex lower-case hex digits of the
+	// site id name a site's topic.
 	TopicPrefix   = "tm_bweb_"
 	LookupService = "ls_bweb"
 
@@ -74,14 +75,20 @@ func SiteID(owner []byte, txid [32]byte, vout uint32) [32]byte {
 	return [32]byte(h.Sum(nil))
 }
 
-// Topic is a site's topic name.
-func Topic(site [32]byte) string { return TopicPrefix + hex.EncodeToString(site[:]) }
+// TopicIDHex is how many hex digits of the site id a topic name carries:
+// 56 (224 bits), so the name is 64 bytes, the most the plane's object
+// format carries for a topic (shard-common objfmt BEEFMaxTopicLen). A
+// topic is derived from a site id and never read back into one: a topic
+// manager and a lookup service know the full ids of the sites they
+// serve, and hold every record's own site id to them.
+const TopicIDHex = 56
 
-// TopicSite reads the site id back from a topic name: the prefix and 64
-// lower-case hex digits.
-func TopicSite(topic string) ([32]byte, bool) {
-	s, ok := strings.CutPrefix(topic, TopicPrefix)
-	if !ok || len(s) != 64 || strings.ToLower(s) != s {
+// Topic is a site's topic name.
+func Topic(site [32]byte) string { return TopicPrefix + hex.EncodeToString(site[:TopicIDHex/2]) }
+
+// ParseSiteID reads a site id: 64 lower-case hex digits.
+func ParseSiteID(s string) ([32]byte, bool) {
+	if len(s) != 64 || strings.ToLower(s) != s {
 		return [32]byte{}, false
 	}
 	b, err := hex.DecodeString(s)

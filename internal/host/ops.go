@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lightwebinc/bweb/siterec"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -183,4 +184,13 @@ func (a *ops) spent(ctx context.Context, dropped, txid string, vout uint32) (boo
 		return false, fmt.Errorf("spent by %s, which has not mined", by)
 	}
 	return true, nil
+}
+
+// siteTopic is the topic of a site given in hex (siterec.Topic). An id
+// that does not read as one is used as it is, so the engine refuses it.
+func siteTopic(site string) string {
+	if id, ok := siterec.ParseSiteID(site); ok {
+		return siterec.Topic(id)
+	}
+	return siterec.TopicPrefix + site
 }

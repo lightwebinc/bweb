@@ -137,9 +137,12 @@ type Advertiser struct {
 
 	// Served answers the sites to advertise, ids in hex.
 	Served func() []string
-	// Engine is the node's engine: where an advertisement is published
-	// and hosting terms are asked about.
+	// Engine is the node's engine: where hosting terms and advertisements
+	// are asked about, and where an advertisement is published unless
+	// Submit names another place (an overlay bridge's facade, which
+	// carries it on the plane to the other engines).
 	Engine string
+	Submit string
 	// Now is the clock; Tick how often the advertiser looks (default 15 s).
 	Now  func() time.Time
 	Tick time.Duration
@@ -148,6 +151,10 @@ type Advertiser struct {
 
 	last   map[string]string // the last line logged for a site
 	owners map[string][]byte // each site's owner key, once proven
+
+	// rechecked is the sites whose published advertisement this run has
+	// found listed by the engine (or not, and published again).
+	rechecked map[string]bool
 }
 
 // NewAdvertiser is an advertiser over an opened host. cfg.URL is set.
@@ -241,6 +248,21 @@ func (a *Advertiser) Pass(ctx context.Context) {
 		ad := a.st.Ads[site]
 		if wait[site] || (ad != nil && ad.BumpHex == "") {
 			continue
+		}
+		// Once a start: an advertisement marked published that its engine
+		// no longer lists (the engine lost its state, or the site's topic
+		// changed) is published again, not left until its renewal.
+		if ad != nil && ad.Published && !a.rechecked[site] {
+			if held, err := a.adHeld(ctx, site, ad); err == nil {
+				if a.rechecked == nil {
+					a.rechecked = map[string]bool{}
+				}
+				a.rechecked[site] = true
+				if !held {
+					a.say(site, "site %s: advertisement %s is not listed by the engine; publishing it again", site, ad.Txid)
+					ad.Published = false
+				}
+			}
 		}
 		if ad != nil && !ad.Published {
 			// One the engine will not take is still renewed in its time.
@@ -797,7 +819,11 @@ func (a *Advertiser) submit(ctx context.Context, site string, ad *Ad) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := (&publish.Facade{Base: a.Engine}).Submit(ctx, siterec.TopicPrefix+site, beef)
+	to := a.Engine
+	if a.Submit != "" {
+		to = a.Submit
+	}
+	res, err := (&publish.Facade{Base: to}).Submit(ctx, siteTopic(site), beef)
 	if err != nil {
 		return fmt.Errorf("publishing advertisement %s: %w", ad.Txid, err)
 	}

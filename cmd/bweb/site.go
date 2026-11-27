@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/lightwebinc/bweb/siterec"
 	"io"
 	"os"
 	"strings"
@@ -192,7 +193,11 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
-	view := map[string]any{"site": *site, "topic": "tm_bweb_" + *site, "state": describe(&st), "seq": st.Seq,
+	topic := ""
+	if id, ok := siterec.ParseSiteID(*site); ok {
+		topic = siterec.Topic(id)
+	}
+	view := map[string]any{"site": *site, "topic": topic, "state": describe(&st), "seq": st.Seq,
 		"settings": st.Settings, "chain_output": st.Tree.Txid, "engines_holding_it": st.Taken}
 	if st.Token != nil {
 		view["token"] = st.Token.Txid

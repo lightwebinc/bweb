@@ -113,6 +113,7 @@ header rules, so the node's file names only the site:
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `engine.url` | yes | | the node's own overlay engine, with bweb's module mounted and the site in `BWEB_SITES` |
+| `engine.submit` | no | `engine.url` | where the node publishes its own records (its advertisements): the engine, or an overlay bridge's facade, which hands each to its engine and carries it on the plane to every engine that takes the site's topic. Then a race client or a renderer asking any of those engines finds this node, not only one asking the node's own. Lookups still go to `engine.url` |
 | `engine.refresh_ms` | no | `2000` | how often each record is read again: how soon a new token's settings are served. At least 100 |
 | `engine.ask_topics` | no | `false` | ask the engine to carry each such site's topics ([below](#asking-the-engine-for-topics)) |
 | `engine.ask_ttl_seconds` | no | `600` | an ask's lifetime; asked again at half of it. From 10 to 604800, and no more than the engine allows |
@@ -144,7 +145,7 @@ its lifetime.
 
 | When | The ask carries |
 | --- | --- |
-| At start | the site's topic, `tm_bweb_<site id>`, so the site's record can arrive |
+| At start | the site's topic, `tm_bweb_` and the site id's first 56 hex digits, so the site's record can arrive |
 | Once a record names the bucket | also the bucket's two topics and the bucket itself (`BSTORE_BUCKETS`, `BSTORE_SERVED`), so its content arrives |
 | The ask changes | the new one replaces the old under the same name, and is sent once more 12 s later, so a late copy of the old one cannot stand |
 | The site has no token for a while | unchanged: the bucket is kept |
