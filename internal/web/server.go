@@ -25,10 +25,15 @@ const writeIdle = 30 * time.Second
 
 // Server answers readers.
 type Server struct {
-	sites    atomic.Pointer[map[string]*Site] // by host
-	store    Store
-	deny     *Deny
-	logf     func(string, ...any)
+	sites atomic.Pointer[map[string]*Site] // by host
+	store Store
+	deny  *Deny
+	logf  func(string, ...any)
+	// Policy is the operator's policy URL, named in every refusal
+	// (Link rel="blocked-by", RFC 7725).
+	Policy string
+	// Operator, when set, answers the operator and report routes.
+	Operator *Operator
 	failures oncePerSecond
 	// Metrics, when set, counts every answer.
 	Metrics *Metrics
@@ -123,6 +128,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 		_, _ = io.WriteString(w, "ok\n")
 		return "none"
 	}
+	if s.Operator != nil && s.Operator.route(w, r) {
+		return "none"
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -133,9 +141,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 		http.Error(w, "no such site", http.StatusNotFound)
 		return "none"
 	}
+	w.Header().Set("Bweb-Site", site.ID)
 	s.deny.refresh()
-	if s.deny.Has("site", site.ID) {
-		unavailable(w)
+	if by := s.deny.Refuses(site, hostOf(r.Host)); by != "" {
+		s.unavailable(w, by)
 		return site.ID
 	}
 	// The path is taken as sent, cleaned: no dot segments reach the store.
@@ -184,7 +193,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 	}
 	defer a.Body.Close()
 	if s.denied(a) {
-		unavailable(w)
+		s.unavailable(w, "object")
 		return site.ID
 	}
 	s.send(w, site, "/"+key, a, a.Status, head)
@@ -332,8 +341,14 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	http.Error(w, "the store did not answer", http.StatusServiceUnavailable)
 }
 
-func unavailable(w http.ResponseWriter) {
-	http.Error(w, "unavailable", http.StatusUnavailableForLegalReasons)
+// unavailable answers 451 for a deny entry: the operator's policy is
+// linked (RFC 7725 blocked-by), and the refusal counted by what matched.
+func (s *Server) unavailable(w http.ResponseWriter, by string) {
+	if s.Policy != "" {
+		w.Header().Set("Link", "<"+s.Policy+">; rel=\"blocked-by\"")
+	}
+	s.Metrics.refusal(by)
+	http.Error(w, "unavailable: this server refuses this content under its operator's policy", http.StatusUnavailableForLegalReasons)
 }
 
 // hostOf is a Host header without its port, lower case.
