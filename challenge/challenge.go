@@ -227,6 +227,13 @@ var notPublic = func() []*net.IPNet {
 	return out
 }()
 
+// PublicAddr reports an address NewClient(false) dials: not loopback,
+// private, link-local, multicast, unspecified, shared, reserved for
+// protocols or benchmarking, or NAT64. A caller with a client of its own
+// (a dialer pinned to one address, say) holds its addresses to the same
+// rule with it.
+func PublicAddr(ip net.IP) bool { return publicAddr(ip) }
+
 // publicAddr reports an address a challenge may dial without
 // challenge_private: not loopback, private, link-local, multicast,
 // unspecified, or in one of the notPublic blocks.

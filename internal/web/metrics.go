@@ -88,6 +88,10 @@ func NewMetrics(version string) *Metrics {
 	return m
 }
 
+// Registerer is where another part of the process (bweb check) registers
+// its own metrics, served with these.
+func (m *Metrics) Registerer() prometheus.Registerer { return m.reg }
+
 // Handler serves the metrics.
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{})

@@ -5,6 +5,24 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- `bweb check`, the loopback checker a DNS renderer on the same node asks
+  ([docs/check.md](docs/check.md)): `GET /v1/check` challenges exact
+  addresses of a site, `GET /v1/advertised` the site's live advertised
+  servers, each at its own resolved address through a pinned client.
+  Verdicts are this node's own serving challenge against its own gateway,
+  kept at most 60 s (`fresh=1` challenges again); the site's record and
+  advertisements are read from `ls_bweb` and proven against the checker's
+  own headers; it asks the engine for the site's and the bucket's topics.
+  An address the checker itself cannot judge is an `unjudged` entry, not
+  a failed answer; an answer takes at most 25 s. Loopback only, an
+  optional bearer token, bounded challenges at once and addresses a
+  request (16), and `bweb_check_*` metrics. Configured by a new
+  `check` block; a checker's file needs no top-level `listen`.
+- `challenge.PublicAddr`: the address rule of `NewClient(false)`, for a
+  caller with a client of its own.
+
 ## 0.6.0 - 2026-11-26
 
 ### Added

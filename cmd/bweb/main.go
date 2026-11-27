@@ -54,6 +54,9 @@ func serve() int {
 	if err != nil {
 		log.Fatalf("bweb: %v", err)
 	}
+	if cfg.Listen == "" {
+		log.Fatalf("bweb: %s has no listen: it is a checker's configuration (bweb check -config %s)", *cfgPath, *cfgPath)
+	}
 	// The store: the node's bstore gateway, in this process or beside it.
 	// fatal ends the process as log.Fatalf does, closing the gateway first:
 	// Fatalf runs no deferred call.

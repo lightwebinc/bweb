@@ -58,8 +58,11 @@ type Records struct {
 // back.
 const askSettle = 12 * time.Second
 
-// keepAsking is keep for a running server.
-func keepAsking(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{} {
+// KeepAsking keeps a's ask alive until ctx ends, once the ask it replaces
+// (after, nil for none) has stopped: the new ask is sent, sent once more
+// askSettle later, and then kept by a.Run. It closes what it returns when
+// it has stopped.
+func KeepAsking(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -116,7 +119,7 @@ func NewRecords(c *Config, srv *Server) *Records {
 	r.ask = r.lookup
 	if c.Engine.AskTopics {
 		r.askTTL = time.Duration(c.Engine.AskTTLSeconds) * time.Second
-		r.keep = keepAsking
+		r.keep = KeepAsking
 	}
 	return r
 }
@@ -130,13 +133,7 @@ func (r *Records) askFor(ctx context.Context, w *watched) {
 	if r.askTTL == 0 {
 		return
 	}
-	settings := map[string][]string{"OVERLAY_TOPICS": {siterec.Topic(w.id)}, "BWEB_SITES": {w.hex}}
-	if w.bucket != "" {
-		name, _, _ := strings.Cut(w.bucket, ":")
-		settings["OVERLAY_TOPICS"] = append(settings["OVERLAY_TOPICS"], storerec.RecordsTopic(name), storerec.BlobTopic(name))
-		settings["BSTORE_BUCKETS"] = []string{name}
-		settings["BSTORE_SERVED"] = []string{w.bucket}
-	}
+	settings := TopicSettings(w.id, w.bucket)
 	key := fmt.Sprint(settings)
 	if key == w.asked {
 		return
@@ -147,6 +144,26 @@ func (r *Records) askFor(ctx context.Context, w *watched) {
 	actx, stop := context.WithCancel(ctx)
 	w.asked, w.stop = key, stop
 	w.stopped = r.keep(actx, &engineask.Asker{URL: r.engine, ID: "bweb-" + w.hex, TTL: r.askTTL, Settings: settings, Logf: r.logf}, w.stopped)
+}
+
+// TopicSettings are what a site's ask carries: the site's own topic, and,
+// once its record names the bucket ("<name>:<owner>:<id>"), the bucket's
+// two topics and the bucket itself.
+func TopicSettings(site [32]byte, bucket string) map[string][]string {
+	settings := map[string][]string{"OVERLAY_TOPICS": {siterec.Topic(site)}, "BWEB_SITES": {hex.EncodeToString(site[:])}}
+	if bucket != "" {
+		name, _, _ := strings.Cut(bucket, ":")
+		settings["OVERLAY_TOPICS"] = append(settings["OVERLAY_TOPICS"], storerec.RecordsTopic(name), storerec.BlobTopic(name))
+		settings["BSTORE_BUCKETS"] = []string{name}
+		settings["BSTORE_SERVED"] = []string{bucket}
+	}
+	return settings
+}
+
+// SiteBucket is a site record's bucket as an ask names it,
+// "<name>:<owner>:<id>".
+func SiteBucket(rec *siterec.Site) string {
+	return rec.Bucket + ":" + hex.EncodeToString(rec.Owner) + ":" + hex.EncodeToString(rec.BucketID[:])
 }
 
 // Sites are the ids of the sites read from their records, in hex.
@@ -321,7 +338,7 @@ func (r *Records) read(ctx context.Context, w *watched) (site *Site, seq uint64,
 	if err != nil {
 		return nil, 0, "", err
 	}
-	return site, best.Seq, best.Bucket + ":" + hex.EncodeToString(best.Owner) + ":" + hex.EncodeToString(best.BucketID[:]), nil
+	return site, best.Seq, SiteBucket(best), nil
 }
 
 // fromRecord is the settings a site record carries. The bucket is read
