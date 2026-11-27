@@ -41,5 +41,5 @@ flowchart LR
 | --- | --- |
 | A separate binary and repository | bstore's contract and gateway stay unchanged; web hosting has its own records and tooling |
 | Each site's records on its own topic, `tm_bweb_<first 56 hex digits of the site id>` (64 bytes, the plane's topic bound) | not bstore's, and no topic for all sites: a node receives only the sites it asked for |
-| A site's key is the bucket owner's key | the cloud pattern: one author for a site's content and settings; delegation later |
+| A site's key is the bucket owner's key | the cloud pattern: one author for a site's content and settings. Delegation goes through a borg organization, checked where the owner signs (`bweb site anchor`): no record changes |
 | Reads free, private content behind the publisher's own paywall | the first iteration serves public sites only |
