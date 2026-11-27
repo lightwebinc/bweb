@@ -305,6 +305,11 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) check() error {
+	if c.Engine.Submit != "" {
+		if u, err := url.Parse(c.Engine.Submit); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("engine.submit is an http or https URL: an engine or an overlay bridge's facade")
+		}
+	}
 	if c.Listen == "" && c.Check.Listen == "" {
 		return errors.New("listen is required")
 	}
@@ -418,11 +423,6 @@ func (c *Config) checkRecordSite(s *Site) error {
 	u, err := url.Parse(c.Engine.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("site %s is read from its record: engine.url must be the node's engine, an http URL", s.ID)
-	}
-	if c.Engine.Submit != "" {
-		if u, err := url.Parse(c.Engine.Submit); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return errors.New("engine.submit is an http or https URL: an engine or an overlay bridge's facade")
-		}
 	}
 	if c.Engine.RefreshMS == 0 {
 		c.Engine.RefreshMS = 2000

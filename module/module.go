@@ -140,7 +140,13 @@ func Mount(host bmodule.Host, c *Config, hdrs chaintracker.ChainTracker, now fun
 	ls := NewService(host, now)
 	ls.Tip = hdrs.CurrentHeight
 	for _, site := range c.Sites {
-		ls.topics[siterec.Topic(site)] = site
+		t := siterec.Topic(site)
+		if other, dup := ls.topics[t]; dup {
+			// A topic carries 224 bits of the id: two sites sharing one are
+			// a collision someone worked for, and neither can be told apart.
+			return nil, fmt.Errorf("bweb: sites %x and %x share the topic %s; neither is mounted", other, site, t)
+		}
+		ls.topics[t] = site
 	}
 	m.Gauge("bweb_sites", func() float64 { return float64(ls.Sites()) })
 	for _, claim := range []siterec.Claim{siterec.ClaimSite, siterec.ClaimTerms, siterec.ClaimHosting, siterec.ClaimAd, siterec.ClaimOutcome} {

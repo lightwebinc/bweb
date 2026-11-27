@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lightwebinc/bweb/siterec"
 	"io"
 	"net"
 	"net/http"
@@ -449,7 +450,7 @@ func TestAsks(t *testing.T) {
 	if asks[0].ID != "bweb-check-"+g.hex || asks[0].TTL != 600*time.Second || asks[0].URL != g.c.Engine {
 		t.Fatalf("%+v", asks[0])
 	}
-	if want := (map[string][]string{"OVERLAY_TOPICS": {"tm_bweb_" + g.hex}, "BWEB_SITES": {g.hex}}); !reflect.DeepEqual(asks[0].Settings, want) {
+	if want := (map[string][]string{"OVERLAY_TOPICS": {"tm_bweb_" + g.hex[:siterec.TopicIDHex]}, "BWEB_SITES": {g.hex}}); !reflect.DeepEqual(asks[0].Settings, want) {
 		t.Fatalf("first %v", asks[0].Settings)
 	}
 	rec := g.r.SiteRecord(0, [32]byte{})
