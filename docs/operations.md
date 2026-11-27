@@ -118,6 +118,26 @@ The image is distroless and runs as `nonroot` (uid 65532). Its entry point
 reads `/etc/bweb/bweb.json`. With the file modes above (`0640`, group `bweb`)
 it reads them only as a member of group `bweb`, hence `--user`.
 
+### The checker
+
+A node whose DNS renderer (bdns) hands out addresses for a site runs
+`bweb check` beside it ([check.md](check.md)): a second process, from a
+file of its own with a `check` block, on a loopback address.
+
+```bash
+sudo install -m 0640 -g bweb /dev/null /etc/bweb/check-token
+sudoedit /etc/bweb/check-token          # optional: a bearer token the renderer sends
+bweb check -config /etc/bweb/check.json
+curl -s -H "Authorization: Bearer $(sudo cat /etc/bweb/check-token)" \
+  "http://127.0.0.1:9180/v1/check?site=<site id>&addr=192.0.2.10&port=80"
+```
+
+Run it under the same user and unit hardening as `bweb`, with
+`ExecStart=/usr/local/bin/bweb check -config /etc/bweb/check.json`. Each
+verdict costs the servers a few ordinary reads and this node's gateway the
+same reads of its own; `check.max_checks` bounds how many run at once, and
+its metrics say when requests wait for one.
+
 ## 3. The front server
 
 `bweb` adds no TLS, caching or compression. The front server does, and passes
@@ -199,6 +219,9 @@ with the Go runtime's and the process's own (`go_*`, `process_*`).
 | `bweb_record_polls_total{result}`, `bweb_record_sites_served` | reads of site records from the engine, and how many record sites are served |
 | `bweb_advertisements_total{event}` | advertisements `minted`, `mined`, `published`, `dropped` |
 | `bweb_wallet_satoshis`, `bweb_wallet_outputs` | the host wallet's coin |
+
+`bweb check` serves the store's metrics and its own (`bweb_check_*`,
+[check.md](check.md#5-metrics)) at its file's `metrics_listen`.
 
 `pprof_listen` serves CPU profiles and traces to anyone who can reach it:
 keep it on loopback or a private address.

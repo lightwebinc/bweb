@@ -49,6 +49,10 @@ type Config struct {
 	// tokens and the engines they are submitted to (bweb site). A node
 	// that only serves has none.
 	Publisher PublisherConfig `json:"publisher,omitzero"`
+	// Check is the loopback checker, bweb check (docs/check.md): it
+	// answers whether servers serve a site, for a renderer on the same
+	// node. A node that runs no checker has none.
+	Check CheckConfig `json:"check,omitzero"`
 	// Sites are the sites served. A site that names a bucket takes its
 	// settings from this file. A site that names none is read from its
 	// record (docs/spec.md section 2): its id is the site id, 64 lower-case
@@ -295,7 +299,7 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) check() error {
-	if c.Listen == "" {
+	if c.Listen == "" && c.Check.Listen == "" {
 		return errors.New("listen is required")
 	}
 	side := map[string]string{"listen": c.Listen}
@@ -341,6 +345,9 @@ func (c *Config) check() error {
 		return err
 	}
 	if err := c.Publisher.check(); err != nil {
+		return err
+	}
+	if err := c.checkCheck(); err != nil {
 		return err
 	}
 	if c.Publisher.Data != "" && c.Host.Data != "" && filepath.Clean(c.Publisher.Data) == filepath.Clean(c.Host.Data) {

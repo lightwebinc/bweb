@@ -165,7 +165,7 @@ func TestReplacingAskSettles(t *testing.T) {
 	defer cancel()
 	old := make(chan struct{})
 	a := &engineask.Asker{URL: eng.URL, ID: "bweb-x", TTL: time.Hour, Settings: map[string][]string{"OVERLAY_TOPICS": {"tm_bweb_x"}}}
-	done := keepAsking(ctx, a, old)
+	done := KeepAsking(ctx, a, old)
 	time.Sleep(100 * time.Millisecond)
 	mu.Lock()
 	n := len(times)

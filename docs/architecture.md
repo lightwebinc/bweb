@@ -28,6 +28,12 @@ call. With `store.endpoint` the gateway is `bstore s3d run` beside it and
 they speak S3 (Signature Version 4, path style) over loopback. The checks
 are the same code either way; the diagrams below show the S3 form.
 
+A node that also answers DNS for a site (bdns's renderer) runs a third,
+`bweb check`, on loopback: the renderer asks it whether an address serves
+the site, and it answers with the serving challenge, run from this node
+against what this node's gateway proves ([check.md](check.md)). bdns
+imports no bweb code; the two meet at that HTTP contract.
+
 ## A read
 
 ```mermaid

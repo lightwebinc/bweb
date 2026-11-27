@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lightwebinc/bweb/internal/host"
 	"github.com/lightwebinc/bweb/internal/web"
@@ -159,5 +163,63 @@ func TestRaceCommand(t *testing.T) {
 	}
 	if out, err := run(t, "race", "show", "-config", cfg); err != nil || out != "" {
 		t.Fatalf("show with no races: %q %v", out, err)
+	}
+}
+
+// bweb check refuses a file without a check block, and otherwise answers
+// on its loopback address until stopped: an engine that does not answer
+// is a 503, a bad query a 400.
+func TestCheckCommand(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	cfg := filepath.Join(dir, "check.json")
+	body := `{"check":{"listen":"` + addr + `","network":"regtest","headers":"http://127.0.0.1:1"},"engine":{"url":"http://127.0.0.1:1"},` +
+		`"store":{"endpoint":"http://127.0.0.1:1","access_key":"k","secret":"s"}}`
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "bweb.json")
+	if err := os.WriteFile(plain, []byte(`{"listen":":8480","store":{"endpoint":"http://127.0.0.1:9000","access_key":"k","secret":"s"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"no config":      {"check"},
+		"no check block": {"check", "-config", plain},
+		"stray argument": {"check", "-config", cfg, "extra"},
+	} {
+		if out, err := run(t, args...); err == nil {
+			t.Errorf("%s was not refused: %q", name, out)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- hostCmd(ctx, []string{"check", "-config", cfg}, io.Discard) }()
+	site := strings.Repeat("ab", 32)
+	get := func(q string) int {
+		for range 100 {
+			res, err := http.Get("http://" + addr + q)
+			if err == nil {
+				res.Body.Close()
+				return res.StatusCode
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("the checker did not answer")
+		return 0
+	}
+	if code := get("/v1/check?site=" + site + "&addr=192.0.2.10&port=80"); code != http.StatusServiceUnavailable {
+		t.Errorf("engine down: %d", code)
+	}
+	if code := get("/v1/check?site=" + site); code != http.StatusBadRequest {
+		t.Errorf("no addr: %d", code)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

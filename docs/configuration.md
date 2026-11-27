@@ -47,7 +47,7 @@ More in [examples/config](../examples/config).
 
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `listen` | yes | | the address and port `bweb` answers on. Normally loopback or a private address, with the front server in front of it |
+| `listen` | yes, but in a checker's file | | the address and port `bweb` answers on. Normally loopback or a private address, with the front server in front of it |
 | `deny_file` | no | none | a deny list, re-read when it changes ([below](#the-deny-list)). A file named here must exist at start, even empty |
 | `metrics_listen` | no | none | an address for `/metrics`, in Prometheus form ([operations.md](operations.md#metrics)). Loopback or a private address |
 | `pprof_listen` | no | none | an address for Go's profiles under `/debug/pprof`. Loopback or a private address |
@@ -55,6 +55,7 @@ More in [examples/config](../examples/config).
 | `engine` | with a site read from its record | | the node's own overlay engine ([below](#sites-read-from-their-records)) |
 | `host` | no | none | the node's wallet and its view of the chain ([below](#the-hosts-wallet)) |
 | `publisher` | no | none | a site owner's wallet and engines, for `bweb site` ([below](#publishing-a-site)) and `bweb race` ([below](#running-a-hosting-race)) |
+| `check` | no | none | the loopback checker, `bweb check` ([check.md](check.md)) |
 
 ## Store
 
@@ -451,7 +452,7 @@ served either. Working with it: [operations.md](operations.md#5-the-deny-list).
 
 | Refused | Because |
 | --- | --- |
-| no `listen` | the server has nowhere to answer |
+| no `listen` (and no `check.listen`), or `bweb -config` on a file with no `listen` | the server has nowhere to answer |
 | neither `store.gateway` nor `store.endpoint` with its `access_key` and secret; or both | it cannot read, or it is told two places to read |
 | `store.gateway` naming a configuration that does not load, an identity that was not made (`bstore s3d init`), or a gateway that does not name a configured site's bucket | the gateway in the process would not start, or could not serve the site. A site read from its record is not checked at start: if the gateway does not name its bucket, its reads answer `503` and the log says `no such bucket` |
 | a `secret_file` or `deny_file` that cannot be read | the server would run without its key or its refusals |
@@ -460,3 +461,5 @@ served either. Working with it: [operations.md](operations.md#5-the-deny-list).
 | an `index` with a `/` | it is a file name |
 | one host name in two sites | a request must select one site |
 | a rule setting a header that describes the bytes | the bytes are the gateway's, proven; a rule cannot restate them |
+| a `check.listen` that is not a loopback IP address and a port, or a `check` setting without it | the checker answers its own node only |
+| a `check` block without `engine.url`, `store.endpoint` or a header source; a `check.token_file` that cannot be read or is empty; a bound out of range; a `check.private` entry that is not a CIDR range | the checker would have nothing to read, prove or guard with ([check.md](check.md)) |
