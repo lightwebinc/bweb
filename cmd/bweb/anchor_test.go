@@ -38,11 +38,19 @@ func TestAnchorWithHoldsTheDenied(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	got, _ := os.ReadFile(log)
-	want := "-home /owner -bucket docs_kqjfmxqhtp anchor -hold-writer " + no + " -dry-run\n"
+	want := "-home /owner -bucket docs_kqjfmxqhtp anchor -only-writer " + ok + " -dry-run\n"
 	if string(got) != want {
 		t.Fatalf("bstore ran with %q, want %q", got, want)
 	}
 	if !strings.Contains(out.String(), "allowed bweb/write/01") || !strings.Contains(out.String(), "held: not-member") {
 		t.Fatalf("report %s", out.String())
+	}
+	// Nobody allowed: every writer is held.
+	pc.Delegates = []string{no}
+	if err := anchorWith(context.Background(), allowOnly(ok), pc, "docs_kqjfmxqhtp", [32]byte{1}, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(log); string(got) != "-home /owner -bucket docs_kqjfmxqhtp anchor -only-writer -\n" {
+		t.Fatalf("with nobody allowed bstore ran with %q", got)
 	}
 }

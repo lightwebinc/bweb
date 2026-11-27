@@ -319,7 +319,7 @@ minting the record's next token.
 | `publisher.challenge_private` | no | `false` | let a race challenge a server whose advertised address is loopback, private, link-local, shared (100.64.0.0/10), reserved or NAT64. Off, such a server fails unread: an advertisement is anyone's, and its URL must not point your client at your own network. On for a test network |
 | `publisher.org.hall`, `publisher.org.key`, `publisher.org.hosts` | for `site anchor` | | the borg organization that grants delegates: its hall, its key (66 hex digits) and the hosts its records are read from |
 | `publisher.delegates` | no | | delegates' keys (66 hex digits), each named a writer of the site's bucket (`bstore anchor -add-writer`) |
-| `publisher.bstore`, `publisher.bstore_home` | for `site anchor` | `bstore`, | the bstore command (0.38.0 or later) and the owner's bstore home it anchors from |
+| `publisher.bstore`, `publisher.bstore_home` | for `site anchor` | `bstore`, | the bstore command (0.39.0 or later: `anchor -only-writer`) and the owner's bstore home it anchors from |
 | `publisher.network`, `chain`, `settle`, `headers`, `arcade_key`, `rpc_user`, `rpc_pass_file`, `fee` | as for `host` | | the chain settings, as [the host's](#the-hosts-wallet) |
 
 ```bash

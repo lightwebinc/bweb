@@ -223,6 +223,16 @@ func (p *PublisherConfig) check() error {
 			return err
 		}
 	}
+	seenD := map[string]bool{}
+	for _, d := range p.Delegates {
+		if b, err := hex.DecodeString(d); err != nil || len(b) != 33 || strings.ToLower(d) != d {
+			return fmt.Errorf("publisher.delegates: %q is not a key in 66 lower-case hex digits", d)
+		}
+		if seenD[d] {
+			return fmt.Errorf("publisher.delegates: %s is named twice", d)
+		}
+		seenD[d] = true
+	}
 	if p.Data == "" {
 		if p.IdentityFile != "" || len(p.Engines) != 0 || p.ChallengePrivate {
 			return errors.New("publisher: data is required with any other publisher setting")

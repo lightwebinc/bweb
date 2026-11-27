@@ -77,9 +77,17 @@ func Check(ctx context.Context, d Decider, site [32]byte, delegates []string, di
 			if err != nil {
 				return nil, err
 			}
-			name := filepath.Join(dir, fmt.Sprintf("%s-%s-%x.json", now.UTC().Format("20060102T150405Z"), k[:16], site[:4]))
-			if err := os.WriteFile(name, raw, 0o600); err != nil {
-				return nil, err
+			name := filepath.Join(dir, fmt.Sprintf("%s-%s-%x.json", now.UTC().Format("20060102T150405.000000000Z"), k, site[:8]))
+			f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return nil, fmt.Errorf("receipt %s: %w", name, err)
+			}
+			_, werr := f.Write(raw)
+			if cerr := f.Close(); werr == nil {
+				werr = cerr
+			}
+			if werr != nil {
+				return nil, werr
 			}
 			o.Receipt = name
 		}

@@ -38,6 +38,11 @@ func serve() int {
 		defer stop()
 		if err := hostCmd(ctx, os.Args[1:], os.Stdout); err != nil {
 			stop()
+			var ec interface{ ExitCode() int }
+			if errors.As(err, &ec) {
+				log.Printf("bweb: %v", err)
+				return ec.ExitCode() // bstore's own code, from site anchor
+			}
 			log.Fatalf("bweb: %v", err)
 		}
 		return 0

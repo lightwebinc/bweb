@@ -24,9 +24,9 @@ import (
 // siteAnchor is `bweb site anchor`: the owner's anchoring of a site's
 // bucket with delegation through borg. Each delegate is decided afresh
 // under bweb/write/<site> (receipts kept under the publisher's data), and
-// bstore's anchor runs with every delegate not allowed held, so only the
-// owner's entries and those of allowed delegates are applied. A delegate
-// borg cannot decide for is held: it fails closed.
+// bstore's anchor applies only the owner's entries and those of allowed
+// delegates: every other writer the token names is held, listed here or
+// not. A delegate borg cannot decide for is held: it fails closed.
 func siteAnchor(ctx context.Context, cfg *web.Config, h *host.Host, p *host.Publisher, site string, dry bool, out io.Writer) error {
 	pc := cfg.Publisher
 	if pc.Org == nil {
@@ -79,11 +79,20 @@ func anchorWith(ctx context.Context, d delegate.Decider, pc web.PublisherConfig,
 	if bin == "" {
 		bin = "bstore"
 	}
+	// The allowed delegates only: every other writer the token names is
+	// held, also one added outside this list (bstore 0.39.0
+	// -only-writer), so a writer no permission was checked for never has
+	// its entries applied.
 	args := []string{"-home", pc.BstoreHome, "-bucket", bucket, "anchor"}
-	for _, k := range delegate.Held(outcomes) {
-		if len(k) == 66 {
-			args = append(args, "-hold-writer", k)
+	allowed := 0
+	for _, o := range outcomes {
+		if o.Allow {
+			args = append(args, "-only-writer", o.Key)
+			allowed++
 		}
+	}
+	if allowed == 0 {
+		args = append(args, "-only-writer", "-")
 	}
 	if dry {
 		args = append(args, "-dry-run")
@@ -91,8 +100,27 @@ func anchorWith(ctx context.Context, d delegate.Decider, pc web.PublisherConfig,
 	fmt.Fprintf(out, "running %s %v\n", bin, args)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stdout, cmd.Stderr = out, out
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return &exitError{code: ee.ExitCode(), err: fmt.Errorf("%s anchor exited %d", bin, ee.ExitCode())}
+		}
+		return err
+	}
+	return nil
 }
+
+// exitError carries bstore's exit code (1 refused, 3 incomplete) out of
+// bweb site anchor.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+
+// ExitCode is the code bweb exits with.
+func (e *exitError) ExitCode() int { return e.code }
 
 func short(k string) string {
 	if len(k) > 16 {
