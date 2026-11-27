@@ -158,6 +158,7 @@ func serve() int {
 		}
 		adv.Logf = log.Printf
 		adv.Metrics = metrics
+		adv.Submit = cfg.Engine.Submit
 		n, sats := h.Balance()
 		log.Printf("bweb: host %s advertises at %s (%s), wallet %d output(s), %d satoshis", h.Identity(), cfg.Host.URL, cfg.Host.Advertise, n, sats)
 		go func() {

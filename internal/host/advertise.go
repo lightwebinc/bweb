@@ -137,9 +137,12 @@ type Advertiser struct {
 
 	// Served answers the sites to advertise, ids in hex.
 	Served func() []string
-	// Engine is the node's engine: where an advertisement is published
-	// and hosting terms are asked about.
+	// Engine is the node's engine: where hosting terms and advertisements
+	// are asked about, and where an advertisement is published unless
+	// Submit names another place (an overlay bridge's facade, which
+	// carries it on the plane to the other engines).
 	Engine string
+	Submit string
 	// Now is the clock; Tick how often the advertiser looks (default 15 s).
 	Now  func() time.Time
 	Tick time.Duration
@@ -797,7 +800,11 @@ func (a *Advertiser) submit(ctx context.Context, site string, ad *Ad) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := (&publish.Facade{Base: a.Engine}).Submit(ctx, siterec.TopicPrefix+site, beef)
+	to := a.Engine
+	if a.Submit != "" {
+		to = a.Submit
+	}
+	res, err := (&publish.Facade{Base: to}).Submit(ctx, siterec.TopicPrefix+site, beef)
 	if err != nil {
 		return fmt.Errorf("publishing advertisement %s: %w", ad.Txid, err)
 	}

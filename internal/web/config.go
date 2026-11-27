@@ -213,6 +213,12 @@ func (p *PublisherConfig) check() error {
 type EngineConfig struct {
 	// URL is the engine's base URL, such as http://127.0.0.1:8280.
 	URL string `json:"url,omitempty"`
+	// Submit is where the node's own records (its advertisements) are
+	// published: empty for the engine at URL, or an overlay bridge's
+	// facade, which hands them to its engine and carries them on the plane
+	// to every engine that takes the site's topic, so a race client or a
+	// renderer asking any of them finds this node. Lookups still go to URL.
+	Submit string `json:"submit,omitempty"`
 	// RefreshMS is how often each site's record is read again (default
 	// 2000): how soon a new token's settings are served.
 	RefreshMS int `json:"refresh_ms,omitempty"`
@@ -412,6 +418,11 @@ func (c *Config) checkRecordSite(s *Site) error {
 	u, err := url.Parse(c.Engine.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("site %s is read from its record: engine.url must be the node's engine, an http URL", s.ID)
+	}
+	if c.Engine.Submit != "" {
+		if u, err := url.Parse(c.Engine.Submit); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("engine.submit is an http or https URL: an engine or an overlay bridge's facade")
+		}
 	}
 	if c.Engine.RefreshMS == 0 {
 		c.Engine.RefreshMS = 2000

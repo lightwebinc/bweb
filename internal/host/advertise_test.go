@@ -9,10 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -943,4 +946,35 @@ func TestAdvertiseBatchRefusedOneUnknown(t *testing.T) {
 		t.Fatalf("the site that waited was not advertised afresh")
 	}
 	r.unspent(h)
+}
+
+// With Submit set (an overlay bridge's facade), the advertisement is
+// published there and not to the engine directly; the engine is still what
+// it is asked about.
+func TestAdvertiseSubmitElsewhere(t *testing.T) {
+	r := newRig(t)
+	a, h := r.advertiser()
+	defer h.Close()
+	ctx := context.Background()
+	r.served = []string{siteA}
+	r.eng.terms[siteA] = true
+	target, _ := url.Parse(r.engURL)
+	var hits atomic.Int32
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	facade := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/submit" {
+			hits.Add(1)
+		}
+		proxy.ServeHTTP(w, q)
+	}))
+	defer facade.Close()
+	a.Submit = facade.URL
+	a.Pass(ctx)
+	ad, ok := a.Ads()[siteA]
+	if !ok || !ad.Published {
+		t.Fatalf("not published: %+v (logs %v)", ad, r.logs)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("%d submissions through the facade, want 1", hits.Load())
+	}
 }

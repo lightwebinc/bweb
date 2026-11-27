@@ -5,6 +5,13 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- `engine.submit`: where a node publishes its advertisements. Set to its
+  overlay bridge's facade, each advertisement is carried on the plane to
+  every engine that takes the site's topic, not only the node's own
+  engine. Lookups still go to `engine.url`.
+
 ### Changed
 
 - A node advertising for terms (`host.advertise` `terms`) holds each terms
