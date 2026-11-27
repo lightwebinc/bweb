@@ -20,7 +20,8 @@ until 1.0, a minor release may change the configuration.
 - An engine that took topic asks from 0.7 nodes keeps them in its
   `OVERLAY_TOPICS_DYNAMIC_FILE` under the old 72-byte names, and refuses
   to start under the 0.8 module ("module bweb claims topic …, which this
-  host does not carry"). Rewrite each `tm_bweb_` name in that file to its
+  host does not carry", or "topic … is carried but no mounted module
+  manages it" for an old name). Rewrite each `tm_bweb_` name in that file to its
   first 56 hex digits (or remove the bweb asks: nodes ask again within
   seconds) before starting it. Then run `bweb site publish` for each site.
 
