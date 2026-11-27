@@ -40,8 +40,9 @@ func etagOf(b []byte) string {
 
 // store is the node's gateway over content.
 type store struct {
-	fail  atomic.Bool
-	lists atomic.Int64
+	fail     atomic.Bool // lists and reads fail
+	failRead atomic.Bool // reads fail, listings do not
+	lists    atomic.Int64
 }
 
 func (s *store) List(_ context.Context, _, after string) ([]challenge.Object, bool, error) {
@@ -64,7 +65,7 @@ func (s *store) List(_ context.Context, _, after string) ([]challenge.Object, bo
 }
 
 func (s *store) Read(_ context.Context, _, key string, head bool, _ http.Header) (*challenge.Answer, error) {
-	if s.fail.Load() {
+	if s.fail.Load() || s.failRead.Load() {
 		return nil, errors.New("store down")
 	}
 	b, ok := content[key]
@@ -85,11 +86,13 @@ func (s *store) Read(_ context.Context, _, key string, head bool, _ http.Header)
 // answers other bytes.
 type server struct {
 	wrong bool
+	delay atomic.Int64 // nanoseconds before each answer
 	hits  atomic.Int64
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.hits.Add(1)
+	time.Sleep(time.Duration(s.delay.Load()))
 	if r.Host != "docs.example.com" {
 		http.Error(w, "no such site", http.StatusNotFound)
 		return
@@ -185,7 +188,11 @@ func (g *rig) handler() http.Handler {
 // get asks the checker and answers the status and the decoded body.
 func (g *rig) get(path string, header ...string) (int, Answer, string) {
 	g.t.Helper()
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	return g.getCtx(context.Background(), path, header...)
+}
+
+func (g *rig) getCtx(ctx context.Context, path string, header ...string) (int, Answer, string) {
+	req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
 	if len(header) == 2 {
 		req.Header.Set(header[0], header[1])
 	}
@@ -334,6 +341,11 @@ func TestAdvertisedPinned(t *testing.T) {
 	if f.Pass || f.Address != "127.0.0.2" || f.URL != ad.URL || f.Reason == "" {
 		t.Fatalf("bad %+v", f)
 	}
+	// The name's addresses are kept for the cache's time.
+	g.get("/v1/advertised?site=" + g.hex)
+	if len(asked) != 1 {
+		t.Fatalf("resolved again: %v", asked)
+	}
 
 	// Private addresses are refused unless allowed, also when pinned.
 	g.c.Private = nil
@@ -372,8 +384,20 @@ func TestUnjudged(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	g.st.fail.Store(false)
-	if code, a, _ := g.get(path + "&fresh=1"); code != http.StatusOK || !a.Servers[0].Pass {
-		t.Fatalf("%d %+v", code, a)
+
+	// A store that lists the site and then fails a read leaves that one
+	// address unjudged, in a 200, and keeps no verdict for it.
+	g.st.failRead.Store(true)
+	code, a, body := g.get(path + "&fresh=1")
+	if code != http.StatusOK || len(a.Servers) != 1 || a.Servers[0].Pass || !a.Servers[0].Unjudged || a.Servers[0].Reason == "" {
+		t.Fatalf("%d %s", code, body)
+	}
+	if !strings.Contains(body, `"unjudged":true`) {
+		t.Fatalf("no unjudged field: %s", body)
+	}
+	g.st.failRead.Store(false)
+	if code, a, _ := g.get(path); code != http.StatusOK || !a.Servers[0].Pass || a.Servers[0].Unjudged {
+		t.Fatalf("an unjudged entry was kept: %d %+v", code, a)
 	}
 
 	// A token whose proof does not hold is no record.
@@ -481,6 +505,12 @@ func TestToken(t *testing.T) {
 	if code, _, _ := g.get(path, "Authorization", "Bearer s3cret-token"); code != http.StatusOK {
 		t.Fatalf("right: %d", code)
 	}
+	if code, _, _ := g.get(path, "Authorization", "bearer s3cret-token"); code != http.StatusOK {
+		t.Fatalf("scheme in lower case: %d", code)
+	}
+	if code, _, _ := g.get(path, "Authorization", "Basic s3cret-token"); code != http.StatusUnauthorized {
+		t.Fatalf("another scheme: %d", code)
+	}
 }
 
 // The checker listens on loopback only.
@@ -521,5 +551,126 @@ func TestOneChallengeAtATime(t *testing.T) {
 	// waited for it, and one after it took its verdict.
 	if n := good.hits.Load(); n != 3 {
 		t.Fatalf("%d reads", n)
+	}
+}
+
+// Advertised servers are listed by their advertisement's block, then
+// txid, as the race ranks, and the bound on entries cuts that order. Of
+// two advertisements of one host that expire together, the earlier block
+// is kept.
+func TestAdvertisedOrder(t *testing.T) {
+	g := newRig(t)
+	_, _, port := pair(t)
+	now := time.Now()
+	// The rig's server: first an advertisement at 127.0.0.2, then one at
+	// 127.0.0.1 with the same expiry, which loses the tie.
+	first := g.r.Ad(now)
+	first.URL = fmt.Sprintf("http://127.0.0.2:%d", port)
+	_, b1 := g.r.AdTx(nil, first)
+	same := *first
+	same.URL = fmt.Sprintf("http://127.0.0.1:%d", port)
+	_, b2 := g.r.AdTx(nil, &same)
+	// Another host, later, at 127.0.0.1.
+	srv := g.r.Server
+	g.r.Server = sitetest.NewParty(t, 11)
+	later := g.r.Ad(now)
+	later.Host = g.r.Server.ID
+	later.URL = fmt.Sprintf("http://127.0.0.1:%d", port)
+	_, b3 := g.r.AdTx(nil, later)
+	g.r.Server = srv
+	g.outs["ads"] = []lookup.Output{{Beef: b3, OutputIndex: 0}, {Beef: b2, OutputIndex: 0}, {Beef: b1, OutputIndex: 0}}
+
+	code, a, body := g.get("/v1/advertised?site=" + g.hex)
+	if code != http.StatusOK || len(a.Servers) != 2 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if a.Servers[0].URL != first.URL || a.Servers[0].Pass || a.Servers[1].URL != later.URL || !a.Servers[1].Pass {
+		t.Fatalf("order %+v", a.Servers)
+	}
+	g.c.MaxServers = 1
+	_, a, _ = g.get("/v1/advertised?site=" + g.hex + "&fresh=1")
+	if len(a.Servers) != 2 || a.Servers[0].URL != first.URL || a.Servers[1].Samples != 0 || !strings.Contains(a.Servers[1].Reason, "max_servers") {
+		t.Fatalf("bound %+v", a.Servers)
+	}
+}
+
+// A caller that leaves does not fail the request waiting on the same
+// verdict: the verdict is made under the checker's own context. Its own
+// entry is unjudged.
+func TestLeaderLeaves(t *testing.T) {
+	g := newRig(t)
+	good, _, port := pair(t)
+	good.delay.Store(int64(300 * time.Millisecond))
+	path := g.checkPath(port, "", "127.0.0.1")
+	g.handler()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	type res struct {
+		code int
+		a    Answer
+	}
+	left := make(chan res, 1)
+	go func() {
+		code, a, _ := g.getCtx(ctx, path)
+		left <- res{code, a}
+	}()
+	time.Sleep(20 * time.Millisecond)
+	code, a, body := g.get(path)
+	if code != http.StatusOK || !a.Servers[0].Pass {
+		t.Fatalf("the waiter: %d %s", code, body)
+	}
+	r := <-left
+	if r.code == http.StatusOK && (r.a.Servers[0].Pass || !r.a.Servers[0].Unjudged) {
+		t.Fatalf("the caller that left: %+v", r.a)
+	}
+}
+
+// Sites whose record has not arrived are held to a bound, and dropped once
+// their ask has run its time.
+func TestUnknownBound(t *testing.T) {
+	g := newRig(t)
+	now := time.Unix(1_900_000_000, 0)
+	var mu sync.Mutex
+	g.c.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	other := func(i int) string { return fmt.Sprintf("%064x", i+1) }
+	for i := range maxUnknown {
+		if code, _, body := g.get("/v1/check?site=" + other(i) + "&addr=192.0.2.10&port=80"); code != http.StatusNotFound {
+			t.Fatalf("site %d: %d %s", i, code, body)
+		}
+	}
+	held := func() int {
+		g.c.mu.Lock()
+		defer g.c.mu.Unlock()
+		return len(g.c.sites)
+	}
+	// Past the bound a site is looked up, not held.
+	if code, _, _ := g.get("/v1/check?site=" + other(maxUnknown) + "&addr=192.0.2.10&port=80"); code != http.StatusNotFound || held() != maxUnknown {
+		t.Fatalf("past the bound: %d, %d held", code, held())
+	}
+	// A site whose record the engine holds is answered, and held.
+	_, _, port := pair(t)
+	if code, _, _ := g.get(g.checkPath(port, "", "127.0.0.1")); code != http.StatusOK || held() != maxUnknown+1 {
+		t.Fatalf("a known site: %d, %d held", code, held())
+	}
+	mu.Lock()
+	now = now.Add(2 * MaxCache)
+	mu.Unlock()
+	g.c.sweep()
+	if held() != 0 {
+		t.Fatalf("%d held after the sweep", held())
+	}
+}
+
+// Addresses are answered in one form: an IPv4-mapped address dotted, and
+// IPv6 canonical.
+func TestAddressForm(t *testing.T) {
+	g := newRig(t)
+	g.c.Private = nil
+	code, a, body := g.get(g.checkPath(80, "", "::ffff:127.0.0.1", "127.0.0.1", "2001:DB8:0:0::1"))
+	if code != http.StatusOK || len(a.Servers) != 2 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if a.Servers[0].Address != "127.0.0.1" || a.Servers[1].Address != "2001:db8::1" || a.Servers[1].URL != "http://[2001:db8::1]:80" {
+		t.Fatalf("%+v", a.Servers)
 	}
 }

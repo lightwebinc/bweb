@@ -75,6 +75,22 @@ func LoopbackAddr(addr string) error {
 	return nil
 }
 
+// sameListen reports whether two listen addresses take the same address
+// and port once resolved: the same port, and the same address or either
+// one every address (an empty or unspecified host).
+func sameListen(a, b string) bool {
+	ra, errA := net.ResolveTCPAddr("tcp", a)
+	rb, errB := net.ResolveTCPAddr("tcp", b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	if ra.Port != rb.Port {
+		return false
+	}
+	every := func(ip net.IP) bool { return ip == nil || ip.IsUnspecified() }
+	return every(ra.IP) || every(rb.IP) || ra.IP.Equal(rb.IP)
+}
+
 // checkCheck checks the check block. With no listen, it must be empty.
 func (c *Config) checkCheck() error {
 	k := &c.Check
@@ -89,8 +105,8 @@ func (c *Config) checkCheck() error {
 		return fmt.Errorf("check: listen: %w", err)
 	}
 	for name, a := range map[string]string{"listen": c.Listen, "metrics_listen": c.MetricsListen, "pprof_listen": c.PprofListen} {
-		if a == k.Listen {
-			return fmt.Errorf("check.listen and %s are the same address", name)
+		if a != "" && sameListen(a, k.Listen) {
+			return fmt.Errorf("check.listen and %s (%s) take the same address and port", name, a)
 		}
 	}
 	if k.TokenFile != "" {

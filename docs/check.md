@@ -53,7 +53,7 @@ as two processes.
 | `check.network`, `check.headers` | yes, one | | the header source every proof is checked against, as the host block's keys: `headers` empty is `woc:<network>`; a regtest chain names `headers` |
 | `check.cache_seconds` | no | 60 | how long a verdict stands, 1 to 60 |
 | `check.max_checks` | no | 8 | challenges run at once, 1 to 256. A request past it waits for a slot |
-| `check.max_addrs` | no | 16 | addresses one `/v1/check` may name, 1 to 256 |
+| `check.max_addrs` | no | 16 | addresses one `/v1/check` may name, 1 to 256; more is `400`. Part of the contract: a renderer splits its question into requests of at most 16, so keep it at 16 or above |
 | `check.max_servers` | no | 64 | entries one `/v1/advertised` challenges, 1 to 1,024. Entries past it are listed failed, unchallenged |
 | `check.samples` | no | 3 | reads in one challenge, 1 to 64. With 3 or more, one is the directory path and one an absent key |
 | `check.first_byte_ms` | no | 2000 | the most a read's first byte may take, 1 to 60,000 |
@@ -77,10 +77,31 @@ GET /v1/advertised?site=<64 hex>[&fresh=1]
 | `/v1/check` | each address named, exactly, at `http://<addr>:<port>` with the site's first host name in `Host`. An address that is not public is refused unread unless a `check.private` range holds it; inside one, it is dialed as a literal address |
 | `/v1/advertised` | each live advertisement of the site (section 3), at each address its URL resolves to, through a client pinned to that address: it dials only that address, with the challenge client's timeouts and no redirects, and TLS still names the URL's host. An address that is not public is refused unread unless a range allows it. A URL that does not resolve has no entry |
 
-`fresh=1` challenges again whatever is kept. A verdict is otherwise kept
+**At most `check.max_addrs` addresses a request** (16 by default). A
+request naming more is refused `400`; a caller with more addresses splits
+its question into requests of at most 16.
+
+`fresh=1` challenges again whatever is kept, and never takes a verdict
+that was being made before the request came. A verdict is otherwise kept
 `check.cache_seconds`: for `/v1/check` per site, address and port; for
 `/v1/advertised` per site, advertised URL, address and port. Requests for a
-verdict being made wait for it, so one challenge serves them all.
+verdict being made wait for it, so one challenge serves them all; the
+verdict is made under the checker's own context, so a caller that leaves
+does not fail the others. The names advertised URLs resolve to are kept
+`check.cache_seconds` too, and resolved at most 8 at once.
+
+Addresses in answers are in one form: IPv4, an IPv4-mapped IPv6 address
+among them, dotted (`::ffff:192.0.2.10` is `192.0.2.10`); IPv6 canonical
+(`2001:DB8:0::10` is `2001:db8::10`). A request naming one address in two
+spellings gets one entry.
+
+**Time.** An answer is bounded to 25 s from its arrival, inside a caller's
+30 s timeout. One address's verdict, its wait for a challenge slot
+included, is bounded to 20 s, and its challenge's reads to 15 s (fewer
+when `samples` and `first_byte_ms` give less): a server that does not
+answer in time fails its reads and frees its slot. Proving one lookup
+answer against the headers is bounded to 5 s, and reading the site's
+bucket listing to 10 s. These are fixed, not configured.
 
 A `200`:
 
@@ -88,10 +109,12 @@ A `200`:
 {
   "site": "5d1c7f0a9b3e4c62a8d0f1e2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6",
   "servers": [
-    {"address": "192.0.2.10", "port": 80, "url": "http://192.0.2.10:80", "pass": true,
+    {"address": "192.0.2.10", "port": 80, "url": "http://192.0.2.10:80", "pass": true, "unjudged": false,
      "checked": "2026-11-27T10:00:00Z", "samples": 3, "passed": 3, "reason": ""},
-    {"address": "2001:db8::10", "port": 80, "url": "http://[2001:db8::10]:80", "pass": false,
-     "checked": "2026-11-27T10:00:00Z", "samples": 3, "passed": 2, "reason": "/css/site.css: the bytes are not the object's (6 read, 6 expected)"}
+    {"address": "2001:db8::10", "port": 80, "url": "http://[2001:db8::10]:80", "pass": false, "unjudged": false,
+     "checked": "2026-11-27T10:00:00Z", "samples": 3, "passed": 2, "reason": "/css/site.css: the bytes are not the object's (6 read, 6 expected)"},
+    {"address": "192.0.2.11", "port": 80, "url": "http://192.0.2.11:80", "pass": false, "unjudged": true,
+     "checked": "2026-11-27T10:00:00Z", "samples": 0, "passed": 0, "reason": "the checker could not judge: the store, asked for index.html: ..."}
   ]
 }
 ```
@@ -101,22 +124,27 @@ A `200`:
 | `address`, `port` | where the challenge dialed |
 | `url` | `/v1/check`: `http://<address>:<port>`; `/v1/advertised`: the advertisement's URL |
 | `pass` | every sample passed, and at least one was taken |
+| `unjudged` | the checker could not judge this address: its own store failed a read during the challenge, no challenge slot came free in time, or the verdict was not made within the answer's time. `pass` is then false, and the entry is not kept: the next request challenges again. The address is not at fault and the caller decides what to do with it |
 | `checked` | when the verdict was made, RFC 3339, UTC. A kept verdict keeps its time |
-| `samples`, `passed` | reads made and reads that passed; 0 and 0 for an address refused unread |
-| `reason` | why it failed (the first failed read), or empty |
+| `samples`, `passed` | reads made and reads that passed; 0 and 0 for an address refused unread or unjudged |
+| `reason` | why it failed (the first failed read) or was not judged, or empty |
 
 `/v1/check` lists the addresses in the order named, once each.
-`/v1/advertised` lists them by host key, then address; a site with no live
-advertisement answers an empty list.
+`/v1/advertised` lists them as the race ranks: by the block of each
+advertisement, then its txid (`<txid>.<vout>`), then by address. The block is the
+advertisement's own: the checker has no chain view to follow a renewal back
+to the first of its chain as the race does. `check.max_servers` cuts that
+order: the entries past it are listed failed and unchallenged. A site with
+no live advertisement answers an empty list.
 
 | Status | When |
 | --- | --- |
 | `200` | verdicts, above |
 | `400` | a site that is not 64 lower-case hex digits; no `addr`, one that is not an IP address, or more than `check.max_addrs`; a `port` that is not 1 to 65535; `fresh` other than `1` |
-| `401` | `check.token_file` is set and the request does not carry its token |
-| `404` | the engine holds no token of the site that proves itself |
+| `401` | `check.token_file` is set and the request does not carry its token (`Authorization: Bearer <token>`, the scheme's name in any case) |
+| `404` | the engine holds no token of the site that proves itself. A token whose proof does not verify against the checker's headers is passed over, as the race passes it over, so a site whose only token does not verify is `404` |
 | `405` | a method other than `GET` |
-| `503` | the checker cannot judge: the engine or the header source did not answer, the store did not list or serve the site's content, the bucket holds nothing to sample, or the site's topic was asked of the engine less than 30 s ago and its record has not arrived. No verdict is kept |
+| `503` | nothing can be judged: the engine or the header source did not answer, the store did not list the site's bucket, the bucket holds nothing to sample, or the site's topic was asked of the engine less than 30 s ago and its record has not arrived. No verdict is kept. A failure for one address only is an `unjudged` entry in a `200` |
 
 Every error answer is `{"error": "<why>"}`.
 
@@ -128,7 +156,7 @@ Nothing an engine says is taken on its word, as the race takes nothing
 | Read | Held to |
 | --- | --- |
 | The site's record (`ls_bweb` kind `site`) | its proof against the checker's own headers; a site token, locked to and signed by its owner; the site id asked. The highest `seq` is used |
-| Advertisements (`ls_bweb` kind `ads`) | their proof against the checker's own headers; well formed and signed by their host; for this site; not expired. One a host: the one that expires last |
+| Advertisements (`ls_bweb` kind `ads`) | their proof against the checker's own headers; well formed and signed by their host; for this site; not expired. One a host, as the race keeps them: the one that expires last, a tie to the earlier block, then the lower txid |
 | The site's content | the node's bstore gateway, which proves every answer before it gives it |
 
 The record and the bucket's listing are kept `check.cache_seconds`, or read
@@ -146,6 +174,11 @@ same topics a `bweb` serving the site asks, so a node that also serves the
 site carries no more. A site nobody has asked about for an ask's lifetime
 is no longer asked; its ask lapses at the engine after its lifetime.
 
+At most 64 sites whose record has not been read are held and asked for at
+once; each is dropped when its ask has run its lifetime with no record.
+Past that bound a new site is still looked up (a site whose record the
+engine already holds is answered and held) but not asked for.
+
 ## 5. Metrics
 
 With `metrics_listen`, the checker serves its own metrics beside the
@@ -154,7 +187,7 @@ store's (`bweb_store_*`, [operations.md](operations.md#metrics)):
 | Metric | What it tells you |
 | --- | --- |
 | `bweb_check_requests_total{endpoint,code}` | answers by endpoint (`check`, `advertised`) and status |
-| `bweb_check_challenges_total{result}` | challenges run: `passed`, `failed`, `refused` (an address no range allows, not dialed) |
+| `bweb_check_challenges_total{result}` | challenges run: `passed`, `failed`, `refused` (an address no range allows, not dialed), `unjudged` (an entry the checker's own store or time failed) |
 | `bweb_check_challenge_seconds` | one challenge, from its slot to its verdict |
 | `bweb_check_cache_hits_total` | verdicts answered from the cache |
 | `bweb_check_unjudged_total` | requests answered `503` |

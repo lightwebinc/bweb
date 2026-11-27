@@ -15,8 +15,10 @@ until 1.0, a minor release may change the configuration.
   kept at most 60 s (`fresh=1` challenges again); the site's record and
   advertisements are read from `ls_bweb` and proven against the checker's
   own headers; it asks the engine for the site's and the bucket's topics.
-  Loopback only, an optional bearer token, bounded challenges at once and
-  addresses a request, and `bweb_check_*` metrics. Configured by a new
+  An address the checker itself cannot judge is an `unjudged` entry, not
+  a failed answer; an answer takes at most 25 s. Loopback only, an
+  optional bearer token, bounded challenges at once and addresses a
+  request (16), and `bweb_check_*` metrics. Configured by a new
   `check` block; a checker's file needs no top-level `listen`.
 - `challenge.PublicAddr`: the address rule of `NewClient(false)`, for a
   caller with a client of its own.
