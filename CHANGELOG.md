@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.9.0 - 2026-11-27
+
 ### Added
 
 - An abuse desk on each node (`operator` block): the operator's contact at
