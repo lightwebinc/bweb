@@ -11,8 +11,12 @@ until 1.0, a minor release may change the configuration.
   (64 bytes), not the whole id (72): the plane's object format carries a
   topic of at most 64 bytes, so until now no bweb record could cross the
   plane. Engines, nodes and publishers must all run this version; records
-  published under the old topics are submitted again (`bweb site publish`,
-  and nodes publish their advertisements anew).
+  published under the old topics are submitted again (`bweb site publish`;
+  a node publishes its advertisements again by itself, below).
+- A node checks, once a start, that its engine lists each advertisement it
+  marked published, and publishes again one that the engine does not (an
+  engine that lost its state, or a topic that changed), instead of waiting
+  for the renewal.
 
 ### Added
 

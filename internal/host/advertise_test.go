@@ -601,7 +601,8 @@ func pushdropFields(t *testing.T, o *transaction.TransactionOutput) [][]byte {
 func sites(n int) []string {
 	out := make([]string, n)
 	for i := range out {
-		out[i] = fmt.Sprintf("%064x", 0xb0b0_0000+i)
+		// Distinct in their leading digits: a topic carries the first 56.
+		out[i] = fmt.Sprintf("%08x%056x", 0xb0b0_0000+i, 0)
 	}
 	return out
 }
@@ -997,4 +998,38 @@ func siteOfTopic(tx *transaction.Transaction, topic string) ([32]byte, bool) {
 		}
 	}
 	return [32]byte{}, false
+}
+
+// A published advertisement its engine no longer lists (the engine lost
+// its state, or the site's topic changed) is published again after a
+// restart, not left until its renewal; one the engine lists is not.
+func TestAdvertiseRepublishesWhatTheEngineLost(t *testing.T) {
+	r := newRig(t)
+	a, h := r.advertiser()
+	ctx := context.Background()
+	r.served = []string{siteA}
+	r.eng.terms[siteA] = true
+	a.Pass(ctx)
+	ad, ok := a.Ads()[siteA]
+	if !ok || !ad.Published || len(r.took()) != 1 {
+		t.Fatalf("first pass: %+v %v", ad, r.took())
+	}
+	h.Close()
+	a2, h2 := r.advertiser() // a restart, the engine still holding it
+	a2.Pass(ctx)
+	if n := len(r.took()); n != 1 {
+		t.Fatalf("republished what the engine lists: %d submissions", n)
+	}
+	h2.Close()
+	r.eng.beefs[siteA] = nil // the engine lost it
+	a3, h3 := r.advertiser()
+	defer h3.Close()
+	a3.Pass(ctx)
+	if got := r.took(); len(got) != 2 || got[1] != siteTopic(siteA)+" "+ad.Txid {
+		t.Fatalf("not published again: %v (logs %v)", got, r.logs)
+	}
+	a3.Pass(ctx)
+	if n := len(r.took()); n != 2 {
+		t.Fatalf("published again on a later pass: %d", n)
+	}
 }
