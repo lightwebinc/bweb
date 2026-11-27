@@ -58,9 +58,12 @@ func (r *Report) Preimage() []byte {
 	}, "\n"))
 }
 
-// ID is the report's name: the SHA-256 of its preimage and signature, hex.
+// ID is the report's name: the SHA-256 of its preimage, hex. The
+// signature is left out, so the same report signed again, or its
+// signature re-encoded (an ECDSA signature has two valid forms), is the
+// same report.
 func (r *Report) ID() string {
-	h := sha256.Sum256(append(r.Preimage(), []byte("\n"+r.Signature)...))
+	h := sha256.Sum256(r.Preimage())
 	return hex.EncodeToString(h[:])
 }
 

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -29,6 +30,9 @@ type Desk struct {
 	Recognized map[string]bool // reporter keys whose reports apply at once
 	Policy     string          // the operator's policy, named in each action
 	Now        func() time.Time
+	// MaxQueue bounds the reports waiting from reporters not recognized
+	// (default 1,000): past it they are refused until the operator acts.
+	MaxQueue int
 
 	mu sync.Mutex
 }
@@ -97,11 +101,23 @@ func (d *Desk) Take(raw []byte) (status, id string, err error) {
 		return "", "", err
 	}
 	id = r.ID()
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.lock()
+	if err != nil {
+		return "", "", err
+	}
+	defer unlock()
 	for _, dir := range []string{"queue", "done"} {
 		if _, err := os.Stat(filepath.Join(d.Dir, dir, id+".json")); err == nil {
 			return "known", id, nil
+		}
+	}
+	if !d.Recognized[r.Reporter] {
+		limit := d.MaxQueue
+		if limit == 0 {
+			limit = 1000
+		}
+		if n := d.queued(); n >= limit {
+			return "", "", ErrQueueFull
 		}
 	}
 	if err := writeJSON(filepath.Join(d.Dir, "queue", id+".json"), &r); err != nil {
@@ -119,8 +135,11 @@ func (d *Desk) Take(raw []byte) (status, id string, err error) {
 // Act is the operator's decision on a queued report: refuse its target, or
 // decline it, with a note.
 func (d *Desk) Act(id string, decline bool, note string) (*Action, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	var r Report
 	raw, err := os.ReadFile(filepath.Join(d.Dir, "queue", filepath.Base(id)+".json"))
 	if err != nil {
@@ -128,6 +147,14 @@ func (d *Desk) Act(id string, decline bool, note string) (*Action, error) {
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, err
+	}
+	// The file is the report it is named for, and its target is one the
+	// deny list takes, whoever wrote the file.
+	if r.ID() != id {
+		return nil, fmt.Errorf("queue/%s.json holds another report", id)
+	}
+	if _, _, err := ParseEntry(r.Target); err != nil {
+		return nil, fmt.Errorf("report %s: %w", id, err)
 	}
 	decision := "refuse"
 	if decline {
@@ -154,6 +181,11 @@ func (d *Desk) decide(r *Report, decision, how, note string) error {
 	if decision == "refuse" {
 		a.Entry = r.Target
 		line := fmt.Sprintf("%s  # report %s, %s, %s\n", r.Target, a.Report[:16], r.Category, time.Unix(a.Time, 0).UTC().Format(time.RFC3339))
+		// A file edited by hand may not end its last line: the entry gets
+		// its own line, never glued to (or commented out by) the last.
+		if !endsWithNewline(d.DenyFile) {
+			line = "\n" + line
+		}
 		if err := appendFile(d.DenyFile, line); err != nil {
 			return fmt.Errorf("deny list: %w", err)
 		}
@@ -177,6 +209,65 @@ func (d *Desk) decide(r *Report, decision, how, note string) error {
 	return os.Rename(filepath.Join(d.Dir, "queue", a.Report+".json"), filepath.Join(d.Dir, "done", a.Report+".json"))
 }
 
+// ErrQueueFull refuses a report from a reporter not recognized while the
+// queue is at its bound.
+var ErrQueueFull = errors.New("the report queue is full: try again later")
+
+// lock holds the desk against this process (d.mu) and any other on the
+// same directory (an flock on Dir/.lock): the server and the operator's
+// commands decide on the same files.
+func (d *Desk) lock() (func(), error) {
+	d.mu.Lock()
+	if err := os.MkdirAll(d.Dir, 0o700); err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(d.Dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		d.mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+		d.mu.Unlock()
+	}, nil
+}
+
+// queued counts the reports waiting.
+func (d *Desk) queued() int {
+	ents, _ := os.ReadDir(filepath.Join(d.Dir, "queue"))
+	n := 0
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".json") {
+			n++
+		}
+	}
+	return n
+}
+
+func endsWithNewline(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return true // absent or unreadable: appendFile creates it or fails
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return true
+	}
+	b := make([]byte, 1)
+	if _, err := f.ReadAt(b, info.Size()-1); err != nil {
+		return true
+	}
+	return b[0] == '\n'
+}
+
 // Queue is the reports waiting for the operator, oldest first.
 func (d *Desk) Queue() ([]Report, error) {
 	ents, err := os.ReadDir(filepath.Join(d.Dir, "queue"))
@@ -185,6 +276,9 @@ func (d *Desk) Queue() ([]Report, error) {
 	}
 	var out []Report
 	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
 		raw, err := os.ReadFile(filepath.Join(d.Dir, "queue", e.Name()))
 		if err != nil {
 			continue
@@ -200,8 +294,11 @@ func (d *Desk) Queue() ([]Report, error) {
 
 // Log is the actions taken, in order.
 func (d *Desk) Log() ([]Action, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return d.log()
 }
 

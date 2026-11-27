@@ -17,6 +17,9 @@ until 1.0, a minor release may change the configuration.
   `log` (signatures checked).
 - Deny list entries `owner:<key>` (every site of a publisher), `host:<name>`
   and `h:<hex>` (any entry by its hash).
+- Reports are bounded: per address a minute (`reports_per_minute`, the
+  address taken from `X-Forwarded-For` only for `trusted_proxies`) and in
+  number waiting (`max_queue`) for reporters not recognized.
 - A refusal is `451` with the operator's policy linked (RFC 7725) and is
   counted (`bweb_refused_total{by}`); every answer for a site names it
   (`Bweb-Site`).

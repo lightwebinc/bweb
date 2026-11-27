@@ -443,7 +443,7 @@ starting with `#` are skipped.
 | Entry | Refuses, with `451` |
 | --- | --- |
 | `site:<id>` | a whole site, before the store is asked |
-| `owner:<key>` | every site whose record names this owner key (66 hex digits), before the store is asked |
+| `owner:<key>` | every site read from its record whose owner is this key (66 hex digits), before the store is asked. A site with a bucket in the configuration has no owner here |
 | `host:<name>` | a site by the name it was asked by, before the store is asked |
 | `root:<hex>` | an object by its closure root (the gateway's `x-amz-meta-bstore-root`) |
 | `sha256:<hex>` | an object by its content hash, its `ETag` |
@@ -490,9 +490,16 @@ binds another node.
 | `operator.key_file` | yes | | the operator's key, 64 hex digits (`bweb abuse keygen`); it signs every decision |
 | `operator.recognized` | no | | reporter keys whose reports are applied at once; any other waits for the operator |
 | `operator.reports_per_minute` | no | `10` | reports taken from one address a minute; past it `429` |
+| `operator.max_queue` | no | `1000` | reports waiting from reporters not recognized; past it `503` until the operator decides some. A recognized reporter is never refused for it |
+| `operator.trusted_proxies` | no | | the front servers (addresses or CIDRs) whose `X-Forwarded-For` names the reporter's address; behind Caddy or NGINX on loopback, `["127.0.0.1", "::1"]`. From anywhere else the header is not read |
 
 Needs `deny_file`: a refusal is a line appended to it, with the report it
-answers in its comment, and the node reads it again at once.
+answers in its comment, and the node reads it again at once. The server and
+the `bweb abuse` commands share the directory under a file lock. A report
+is named by the SHA-256 of what it says, not of its signature, so the same
+report sent again is `known`. Keep `done/` at least 30 days (a report older
+than that is refused anyway), or a decided report sent again is decided
+again. The two routes are answered on every host name the node serves.
 
 | Route | Answers |
 | --- | --- |

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -153,5 +154,33 @@ func TestDenyOwnerAndHashed(t *testing.T) {
 	}
 	if by := d.Refuses(&Site{ID: "site_b", Owner: "03" + strings.Repeat("cd", 32)}, "b.example"); by != "" {
 		t.Fatalf("refused what is not listed: %q", by)
+	}
+}
+
+// X-Forwarded-For names the reporter only from a trusted front server.
+func TestReporterAddress(t *testing.T) {
+	o := &Operator{}
+	var err error
+	if o.proxies, err = parseNets([]string{"127.0.0.1", "10.0.0.0/8"}); err != nil {
+		t.Fatal(err)
+	}
+	req := func(remote, xff string) *http.Request {
+		r := httptest.NewRequest("POST", ReportPath, nil)
+		r.RemoteAddr = remote + ":5555"
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		return r
+	}
+	for _, c := range []struct{ remote, xff, want string }{
+		{"127.0.0.1", "198.51.100.7", "198.51.100.7"},              // through the front server
+		{"127.0.0.1", "203.0.113.9, 198.51.100.7", "198.51.100.7"}, // the right-most untrusted hop
+		{"127.0.0.1", "198.51.100.7, 10.1.2.3", "198.51.100.7"},    // a trusted hop is skipped
+		{"192.0.2.5", "198.51.100.7", "192.0.2.5"},                 // not a trusted proxy: the header is ignored
+		{"127.0.0.1", "", "127.0.0.1"},
+	} {
+		if got := o.clientAddr(req(c.remote, c.xff)); got != c.want {
+			t.Errorf("%s with %q: %s, want %s", c.remote, c.xff, got, c.want)
+		}
 	}
 }
