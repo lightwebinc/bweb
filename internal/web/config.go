@@ -183,9 +183,56 @@ type PublisherConfig struct {
 	// and its URL must not point the publisher's client at its own
 	// network.
 	ChallengePrivate bool `json:"challenge_private,omitempty"`
+	// Org is the borg organization whose permission bweb/write/<site> lets
+	// a delegate's entries in a site's bucket be applied (bweb site
+	// anchor). Delegates are their keys, named as writers of the bucket
+	// (bstore anchor -add-writer). Bstore is the bstore command (default
+	// "bstore") and BstoreHome the owner's bstore home it anchors from.
+	Org        *OrgConfig `json:"org,omitempty"`
+	Delegates  []string   `json:"delegates,omitempty"`
+	Bstore     string     `json:"bstore,omitempty"`
+	BstoreHome string     `json:"bstore_home,omitempty"`
+}
+
+// OrgConfig names a borg organization: its hall, its key (66 hex digits)
+// and the hosts its records are read from.
+type OrgConfig struct {
+	Hall  string   `json:"hall"`
+	Key   string   `json:"key"`
+	Hosts []string `json:"hosts"`
+}
+
+func (o *OrgConfig) check() error {
+	if o.Hall == "" || len(o.Hosts) == 0 {
+		return errors.New("publisher.org: hall and hosts are required")
+	}
+	if b, err := hex.DecodeString(o.Key); err != nil || len(b) != 33 {
+		return errors.New("publisher.org: key is the organization's key, 66 hex digits")
+	}
+	for _, h := range o.Hosts {
+		if u, err := url.Parse(h); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("publisher.org: host %q is not an http URL", h)
+		}
+	}
+	return nil
 }
 
 func (p *PublisherConfig) check() error {
+	if p.Org != nil {
+		if err := p.Org.check(); err != nil {
+			return err
+		}
+	}
+	seenD := map[string]bool{}
+	for _, d := range p.Delegates {
+		if b, err := hex.DecodeString(d); err != nil || len(b) != 33 || strings.ToLower(d) != d {
+			return fmt.Errorf("publisher.delegates: %q is not a key in 66 lower-case hex digits", d)
+		}
+		if seenD[d] {
+			return fmt.Errorf("publisher.delegates: %s is named twice", d)
+		}
+		seenD[d] = true
+	}
 	if p.Data == "" {
 		if p.IdentityFile != "" || len(p.Engines) != 0 || p.ChallengePrivate {
 			return errors.New("publisher: data is required with any other publisher setting")

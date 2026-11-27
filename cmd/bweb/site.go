@@ -24,6 +24,11 @@ bweb site publish -config FILE [-site ID]
                                   to the engines that have not taken it
 bweb site show -config FILE [-site ID]
                                   the sites held, or one site's chain and settings
+bweb site anchor -config FILE -site ID [-dry-run]
+                                  anchor the site's bucket, applying a delegate's entries only
+                                  while publisher.org's borg organization allows it
+                                  bweb/write/<site>; the others are held (bstore anchor
+                                  -hold-writer) and every signed receipt is kept
 
 settings: -index index.html  -error 404.html  -public=true  -headers rules.json
           rules.json is header rules as in the server's configuration:
@@ -50,6 +55,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	errDoc := fs.String("error", "", "the error document's key")
 	public := fs.Bool("public", true, "whether the site is served")
 	headers := fs.String("headers", "", "a JSON file of header rules")
+	dry := fs.Bool("dry-run", false, "anchor: plan and report, mint nothing")
 	if err := fs.Parse(args[2:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, siteUsage)
 	}
@@ -57,7 +63,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("unexpected argument %q\n%s", fs.Arg(0), siteUsage)
 	}
 	switch cmd {
-	case "mint", "update", "publish", "show":
+	case "mint", "update", "publish", "show", "anchor":
 	default:
 		return fmt.Errorf("unknown command site %s\n%s", cmd, siteUsage)
 	}
@@ -81,6 +87,9 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	p.Logf = func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
+	if cmd == "anchor" {
+		return siteAnchor(ctx, cfg, h, p, *site, *dry, out)
+	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	// apply lays the flags given over s.

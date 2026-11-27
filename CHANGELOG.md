@@ -7,6 +7,16 @@ until 1.0, a minor release may change the configuration.
 
 ### Added
 
+- `bweb site anchor`: a site's delegation through borg. The owner names
+  delegates as writers of the site's bucket; `site anchor` asks the
+  organization in `publisher.org` afresh whether each holds
+  `bweb/write/<site>`, keeps every signed receipt under the publisher's
+  data, and runs `bstore anchor` (0.39.0) applying only the owner's
+  entries and those of allowed delegates: every other writer the token
+  names is held, one added outside the list included, as is a delegate
+  borg cannot decide for. bstore's exit code is bweb's. No record
+  changes: the site key stays the bucket owner's.
+
 - Sites on demand: with the gateway in this process (`store.gateway`)
   configured `read_only`, a site read from its record is served from the
   bucket its record names, added to the gateway when the record names it,
