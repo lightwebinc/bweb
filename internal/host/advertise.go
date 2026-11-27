@@ -804,7 +804,7 @@ func (a *Advertiser) submit(ctx context.Context, site string, ad *Ad) error {
 	if a.Submit != "" {
 		to = a.Submit
 	}
-	res, err := (&publish.Facade{Base: to}).Submit(ctx, siterec.TopicPrefix+site, beef)
+	res, err := (&publish.Facade{Base: to}).Submit(ctx, siteTopic(site), beef)
 	if err != nil {
 		return fmt.Errorf("publishing advertisement %s: %w", ad.Txid, err)
 	}

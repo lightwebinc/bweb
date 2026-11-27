@@ -145,7 +145,7 @@ its lifetime.
 
 | When | The ask carries |
 | --- | --- |
-| At start | the site's topic, `tm_bweb_<site id>`, so the site's record can arrive |
+| At start | the site's topic, `tm_bweb_` and the site id's first 56 hex digits, so the site's record can arrive |
 | Once a record names the bucket | also the bucket's two topics and the bucket itself (`BSTORE_BUCKETS`, `BSTORE_SERVED`), so its content arrives |
 | The ask changes | the new one replaces the old under the same name, and is sent once more 12 s later, so a late copy of the old one cannot stand |
 | The site has no token for a while | unchanged: the bucket is kept |

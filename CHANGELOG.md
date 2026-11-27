@@ -5,6 +5,15 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Changed
+
+- **A site's topic is `tm_bweb_` and the first 56 hex digits of its id**
+  (64 bytes), not the whole id (72): the plane's object format carries a
+  topic of at most 64 bytes, so until now no bweb record could cross the
+  plane. Engines, nodes and publishers must all run this version; records
+  published under the old topics are submitted again (`bweb site publish`,
+  and nodes publish their advertisements anew).
+
 ### Added
 
 - `engine.submit`: where a node publishes its advertisements. Set to its

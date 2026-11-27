@@ -314,8 +314,12 @@ bstore's hold output is, and a publisher that reclaims early is seen to.
 
 ## 8. Admission
 
-A host admits a site's records on the site's topic, `tm_bweb_<site>` (the
-site id in lower-case hex), by the submission's own bytes and its own block
+A host admits a site's records on the site's topic, `tm_bweb_<site>`: the
+first 56 lower-case hex digits of the site id (224 bits), so the name is 64
+bytes, the most the plane's object format carries for a topic. A host is
+told the full ids of the sites it takes (`BWEB_SITES`) and holds every
+record's own `site` to them; a topic is never read back into an id. It
+admits by the submission's own bytes and its own block
 headers. No rule reads another record or anything the topic holds, so no
 verdict depends on what arrived first. Every refusal is raised, never
 returned as an empty admission, so a refused transaction can be submitted

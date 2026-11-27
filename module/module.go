@@ -56,7 +56,7 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 		if f == "" {
 			continue
 		}
-		site, ok := siterec.TopicSite(siterec.TopicPrefix + f)
+		site, ok := siterec.ParseSiteID(f)
 		if !ok {
 			return nil, fmt.Errorf("BWEB_SITES: %q is not a site id, 64 lower-case hex digits", f)
 		}
@@ -139,6 +139,9 @@ func Mount(host bmodule.Host, c *Config, hdrs chaintracker.ChainTracker, now fun
 	}
 	ls := NewService(host, now)
 	ls.Tip = hdrs.CurrentHeight
+	for _, site := range c.Sites {
+		ls.topics[siterec.Topic(site)] = site
+	}
 	m.Gauge("bweb_sites", func() float64 { return float64(ls.Sites()) })
 	for _, claim := range []siterec.Claim{siterec.ClaimSite, siterec.ClaimTerms, siterec.ClaimHosting, siterec.ClaimAd, siterec.ClaimOutcome} {
 		claim := claim
@@ -147,7 +150,7 @@ func Mount(host bmodule.Host, c *Config, hdrs chaintracker.ChainTracker, now fun
 	topics := map[string]bmodule.TopicManager{}
 	for _, site := range c.Sites {
 		t := siterec.Topic(site)
-		tm, err := NewTopicManager(t, host, hdrs, c.MaxBEEF)
+		tm, err := NewTopicManager(site, host, hdrs, c.MaxBEEF)
 		if err != nil {
 			return nil, err
 		}

@@ -120,14 +120,14 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"`+topic+`":{"outputsToAdmit":[],"coinsToRetain":[]}}`)
 			return
 		}
-		site, ok := siterec.TopicSite(topic)
-		if !ok {
-			http.Error(w, "topic", http.StatusBadRequest)
-			return
-		}
 		tx, err := transaction.NewTransactionFromBEEF(body)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		site, ok := siteOfTopic(tx, topic)
+		if !ok {
+			http.Error(w, "topic", http.StatusBadRequest)
 			return
 		}
 		// The inputs the topic holds: an advertisement this one renews.
@@ -276,7 +276,7 @@ func TestAdvertise(t *testing.T) {
 	if !ok || ad.BumpHex == "" || !ad.Published || ad.Coin != nil || ad.Expiry != uint64(r.now.Unix())+86400 {
 		t.Fatalf("after a pass with terms: %+v (logs %v)", ad, r.logs)
 	}
-	if got := r.took(); len(got) != 1 || got[0] != "tm_bweb_"+siteA+" "+ad.Txid {
+	if got := r.took(); len(got) != 1 || got[0] != siteTopic(siteA)+" "+ad.Txid {
 		t.Fatalf("published %v", got)
 	}
 	// What the chain mined says what the configuration says, under the
@@ -327,7 +327,7 @@ func TestAdvertise(t *testing.T) {
 	if ads[siteA].Txid != ad3.Txid || !ads[siteB].Published {
 		t.Fatalf("after the served set changed: %+v", ads)
 	}
-	if got := r.took(); len(got) != 4 || !strings.HasPrefix(got[3], "tm_bweb_"+siteB+" ") {
+	if got := r.took(); len(got) != 4 || !strings.HasPrefix(got[3], siteTopic(siteB)+" ") {
 		t.Fatalf("published %v", got)
 	}
 	r.unspent(h)
@@ -637,7 +637,7 @@ func TestAdvertiseBatch(t *testing.T) {
 		t.Fatalf("published %v", got)
 	}
 	for i, s := range r.served {
-		if got[i] != "tm_bweb_"+s+" "+first {
+		if got[i] != siteTopic(s)+" "+first {
 			t.Fatalf("published %v", got)
 		}
 	}
@@ -977,4 +977,24 @@ func TestAdvertiseSubmitElsewhere(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatalf("%d submissions through the facade, want 1", hits.Load())
 	}
+}
+
+// siteOfTopic finds the site a submission's topic names: a topic carries
+// only a prefix of the site id (siterec.TopicIDHex), and every bweb record
+// carries the full id, so the id is the 32 bytes of an output whose topic
+// is the one submitted to. A test engine's shortcut: a real one is told
+// its sites.
+func siteOfTopic(tx *transaction.Transaction, topic string) ([32]byte, bool) {
+	for _, o := range tx.Outputs {
+		if o.LockingScript == nil {
+			continue
+		}
+		b := []byte(*o.LockingScript)
+		for i := 0; i+32 <= len(b); i++ {
+			if c := [32]byte(b[i : i+32]); siterec.Topic(c) == topic {
+				return c, true
+			}
+		}
+	}
+	return [32]byte{}, false
 }

@@ -566,7 +566,7 @@ func (p *Publisher) submit(ctx context.Context, site string, st *SiteState) erro
 func (p *Publisher) submitTo(ctx context.Context, engine, site, txid string, beef []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := (&publish.Facade{Base: engine}).Submit(ctx, siterec.TopicPrefix+site, beef)
+	res, err := (&publish.Facade{Base: engine}).Submit(ctx, siteTopic(site), beef)
 	if err != nil {
 		return err
 	}

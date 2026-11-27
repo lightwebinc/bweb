@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- | --- |
 | 0 | A site served from a bstore bucket by a stock S3 web proxy: the path proven with nothing new | done |
 | 1 | The `bweb` server: sites by `Host`, index and error documents, header rules, the deny list | done, in the lab on three nodes |
-| 2 | The site record: a site's settings (names, index, error document, header rules) in a record signed by the bucket owner's key, on the site's own topic (`tm_bweb_<site id>`), read by every node instead of its configuration file | done: records, the overlay module ([spec.md](spec.md)), the server reads a site's settings from its record, and `bweb site` mints and updates it |
+| 2 | The site record: a site's settings (names, index, error document, header rules) in a record signed by the bucket owner's key, on the site's own topic (`tm_bweb_` and the first 56 hex digits of the site id), read by every node instead of its configuration file | done: records, the overlay module ([spec.md](spec.md)), the server reads a site's settings from its record, and `bweb site` mints and updates it |
 | 3 | The serving advertisement: a node announces which sites it serves, at which addresses | done: a node mints, renews and publishes its advertisements ([configuration.md](configuration.md)) |
 | 4 | The hosting race: a publisher's bounty for serving, paid to nodes that pass blind audits made of ordinary reads | built: `bweb race` opens a race, challenges the servers that advertise, publishes outcomes, settles by rank and reclaims; a paid node finds its payment from the spend ([configuration.md](configuration.md)). Not yet: a remittance route, audits during the term, a server's own terms document, and nothing else. Hosts do not admit payments (a settlement or reclaim carries no record; whether a host holds what it spends depends on arrival order), so a host stops answering terms past their deadline, an advertisement past its expiry, and a node holds terms to its own chain before it advertises for them |
 | 5 | Abuse reporting and action over multicast channels, with the on-chain trail as evidence | designed |
@@ -40,6 +40,6 @@ flowchart LR
 | Decision | |
 | --- | --- |
 | A separate binary and repository | bstore's contract and gateway stay unchanged; web hosting has its own records and tooling |
-| Each site's records on its own topic, `tm_bweb_<site id>` | not bstore's, and no topic for all sites: a node receives only the sites it asked for |
+| Each site's records on its own topic, `tm_bweb_<first 56 hex digits of the site id>` (64 bytes, the plane's topic bound) | not bstore's, and no topic for all sites: a node receives only the sites it asked for |
 | A site's key is the bucket owner's key | the cloud pattern: one author for a site's content and settings; delegation later |
 | Reads free, private content behind the publisher's own paywall | the first iteration serves public sites only |
