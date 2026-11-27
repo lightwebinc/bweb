@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/lightwebinc/bstore/storerec"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/lightwebinc/bstore/gateway"
@@ -34,6 +36,18 @@ func NewGatewayStore(ctx context.Context, c StoreConfig, logf func(string, ...an
 
 // Buckets are the S3 names of the buckets the gateway serves.
 func (s *GatewayStore) Buckets() []string { return s.g.Buckets() }
+
+// AddBucket has the gateway serve one more bucket from now on (Records'
+// AddBucket): a site whose record names this node, with no configuration
+// change. A bucket its configuration names already is served as it is;
+// any other needs the gateway configured read_only.
+func (s *GatewayStore) AddBucket(bucket, owner, id string) error {
+	if n, ok := storerec.S3Name(bucket); ok && slices.Contains(s.g.Buckets(), n) {
+		return nil
+	}
+	_, err := s.g.AddBucket(gateway.Bucket{Bucket: bucket, Owner: owner, ID: id})
+	return err
+}
 
 // Close stops the gateway.
 func (s *GatewayStore) Close() error { return s.g.Close() }

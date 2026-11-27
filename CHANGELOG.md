@@ -5,6 +5,15 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- Sites on demand: with the gateway in this process (`store.gateway`)
+  configured `read_only`, a site read from its record is served from the
+  bucket its record names, added to the gateway when the record names it,
+  with no configuration change and no restart. bstore 0.37.0.
+  `bweb_record_polls_total` counts `no_bucket` for a site whose bucket the
+  store could not take.
+
 ### Changed
 
 - **A site's topic is `tm_bweb_` and the first 56 hex digits of its id**

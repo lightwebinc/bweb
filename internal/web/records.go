@@ -50,6 +50,14 @@ type Records struct {
 	// served is the sites served now, for Served; publish replaces it.
 	servedMu sync.Mutex
 	served   []string
+
+	// AddBucket, when set, makes the node's store serve a bucket a site's
+	// record names (its identifier, owner and id, as hex): sites on
+	// demand, with no configuration change and no restart. Each bucket is
+	// added once; one that fails is tried again at the next poll, and the
+	// site is not served until it is added.
+	AddBucket func(bucket, owner, id string) error
+	added     map[string]bool
 }
 
 // askSettle is how long after a replacing ask the ask is sent once more:
@@ -217,8 +225,15 @@ func (r *Records) Poll(ctx context.Context) {
 		}
 		r.askFor(ctx, w)
 		site, seq, err := results[i].site, results[i].seq, results[i].err
+		noBucket := ""
+		if site != nil && err == nil {
+			noBucket = r.addBucket(w.hex, results[i].bucket)
+		}
 		state := "served"
 		switch {
+		case noBucket != "":
+			w.site, state = nil, "not served: "+noBucket
+			r.srv.Metrics.recordPoll("no_bucket")
 		case err != nil:
 			// The last settings stand.
 			state = "the engine did not answer: " + err.Error()
@@ -237,6 +252,28 @@ func (r *Records) Poll(ctx context.Context) {
 		w.state = state
 	}
 	r.publish()
+}
+
+// addBucket has the store serve a record's bucket ("<name>:<owner>:<id>",
+// SiteBucket) when AddBucket is set, once; the reason it is not served
+// yet, or "".
+func (r *Records) addBucket(site, b string) string {
+	if r.AddBucket == nil || b == "" || r.added[b] {
+		return ""
+	}
+	parts := strings.SplitN(b, ":", 3)
+	if len(parts) != 3 {
+		return "the record's bucket is not name:owner:id"
+	}
+	if err := r.AddBucket(parts[0], parts[1], parts[2]); err != nil {
+		return "its bucket " + parts[0] + " could not be served here: " + err.Error()
+	}
+	if r.added == nil {
+		r.added = map[string]bool{}
+	}
+	r.added[b] = true
+	r.logf("bweb: site %s: bucket %s now served by this node's store", site, parts[0])
+	return ""
 }
 
 // publish hands the server the configured sites, then the record sites. A

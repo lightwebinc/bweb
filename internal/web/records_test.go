@@ -279,3 +279,35 @@ func TestRecordSiteConfig(t *testing.T) {
 		}
 	}
 }
+
+// Sites on demand: a record's bucket is handed to the store once, and the
+// site is served only after the store takes it; one the store refuses is
+// tried again at the next poll.
+func TestRecordAddsItsBucket(t *testing.T) {
+	r := sitetest.NewRig(t)
+	id := siteHex(r)
+	srv, rec, e, _ := recordServer(t, Site{ID: id})
+	ctx := context.Background()
+	var asked []string
+	refuse := true
+	rec.AddBucket = func(bucket, owner, bid string) error {
+		asked = append(asked, bucket+":"+owner+":"+bid)
+		if refuse {
+			return errors.New("not now")
+		}
+		return nil
+	}
+	s0 := r.SiteRecord(0, [32]byte{})
+	_, beef0 := r.Token(s0, r.Tree, 0)
+	e.outs[id] = []lookup.Output{{Beef: beef0, OutputIndex: 0}}
+	rec.Poll(ctx)
+	want(t, get(srv, "GET", "docs.example.com", "/"), 404, "no such site")
+	refuse = false
+	rec.Poll(ctx)
+	want(t, get(srv, "GET", "docs.example.com", "/"), 200, "home")
+	rec.Poll(ctx)
+	wantB := SiteBucket(s0)
+	if len(asked) != 2 || asked[0] != wantB || asked[1] != wantB {
+		t.Fatalf("asked %v, want %s twice (refused, then taken) and no more", asked, wantB)
+	}
+}

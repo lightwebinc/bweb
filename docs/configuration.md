@@ -70,7 +70,7 @@ reads over S3 (`store.endpoint` and its key; path style, Signature Version
 
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `store.gateway` | this, or the endpoint | | the path of a bstore gateway configuration ([operations.md](operations.md#1-the-gateway)). `bweb` opens that gateway in its own process and reads it by a call: every check a read makes is the same, and a node answers nearly three times as many small requests. Do not also run `bstore s3d run` on that configuration: it and its data directory belong to one process at a time |
+| `store.gateway` | this, or the endpoint | | the path of a bstore gateway configuration ([operations.md](operations.md#1-the-gateway)). `bweb` opens that gateway in its own process and reads it by a call: every check a read makes is the same, and a node answers nearly three times as many small requests. Do not also run `bstore s3d run` on that configuration: it and its data directory belong to one process at a time. **Sites on demand:** with that gateway configured `read_only` (bstore 0.37.0), a site read from its record is served from the bucket its record names whether or not the gateway's configuration lists it: `bweb` adds the bucket to the gateway when the record names it, with no restart. A gateway that is not `read_only` serves only the buckets its configuration lists |
 | `store.gateway_s3` | no | `false` | also serve that gateway's S3 face at its own `listen`, for other clients of the node's store |
 | `store.endpoint` | this, or the gateway | | `http://127.0.0.1:9000` and the like: scheme, host and port, no path |
 | `store.region` | no | `us-east-1` | the region the gateway signs with (bstore's `region`) |
