@@ -5,6 +5,25 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.8.1 - 2026-11-27
+
+### Fixed
+
+- `bweb site publish` asks each engine that took the latest token whether
+  it still answers it, and sends it again to one that does not (an engine
+  that lost its state, or the site topic change of 0.8.0). Before, an
+  engine once marked as taking a token was never sent it again, so the
+  0.8.0 note that `bweb site publish` resubmits records was not so.
+
+### Upgrading from 0.7
+
+- An engine that took topic asks from 0.7 nodes keeps them in its
+  `OVERLAY_TOPICS_DYNAMIC_FILE` under the old 72-byte names, and refuses
+  to start under the 0.8 module ("module bweb claims topic …, which this
+  host does not carry"). Rewrite each `tm_bweb_` name in that file to its
+  first 56 hex digits (or remove the bweb asks: nodes ask again within
+  seconds) before starting it. Then run `bweb site publish` for each site.
+
 ## 0.8.0 - 2026-11-27
 
 ### Changed
