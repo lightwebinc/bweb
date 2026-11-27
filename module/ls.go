@@ -61,6 +61,14 @@ type Service struct {
 	host bmodule.Host
 	now  func() time.Time
 
+	// Tip is the header source's height, which tells terms past their
+	// deadline from open ones; nil (or an answer that fails) filters none.
+	// It is read at most every tipEvery.
+	Tip   func(context.Context) (uint32, error)
+	tipMu sync.Mutex
+	tipAt time.Time
+	tipH  uint32
+
 	mu      sync.Mutex
 	rows    map[transaction.Outpoint]*row
 	bySite  map[[32]byte]map[transaction.Outpoint]*row
@@ -440,7 +448,7 @@ func parseSite(s string) ([32]byte, error) {
 
 // Lookup implements module.LookupService. Every kind but ad-chain is a
 // formula answer, outpoints the engine hydrates with their proofs.
-func (s *Service) Lookup(_ context.Context, q *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
+func (s *Service) Lookup(ctx context.Context, q *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
 	if q == nil || q.Service != siterec.LookupService {
 		return nil, fmt.Errorf("ls_bweb: not a question for %s", siterec.LookupService)
 	}
@@ -449,6 +457,10 @@ func (s *Service) Lookup(_ context.Context, q *lookup.LookupQuestion) (*lookup.L
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&query); err != nil {
 		return nil, fmt.Errorf("ls_bweb: the query is not {kind, site, host, ad}: %w", err)
+	}
+	var tip uint32
+	if query.Kind == KindTerms {
+		tip = s.height(ctx) // before s.mu: it may ask the header source
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -487,7 +499,7 @@ func (s *Service) Lookup(_ context.Context, q *lookup.LookupQuestion) (*lookup.L
 		if err != nil {
 			return nil, err
 		}
-		rows, err = s.answer(query, site)
+		rows, err = s.answer(query, site, tip)
 		if err != nil {
 			return nil, err
 		}
@@ -505,8 +517,33 @@ func (s *Service) Lookup(_ context.Context, q *lookup.LookupQuestion) (*lookup.L
 	return ans, nil
 }
 
-// answer is the rows of a question about one site. The caller holds s.mu.
-func (s *Service) answer(q Query, site [32]byte) ([]*row, error) {
+// tipEvery is how often the header source's height is read for terms.
+const tipEvery = 10 * time.Second
+
+// height is the header source's height, read at most every tipEvery; 0
+// when there is none or it does not answer, which filters no terms.
+func (s *Service) height(ctx context.Context) uint32 {
+	if s.Tip == nil {
+		return 0
+	}
+	s.tipMu.Lock()
+	defer s.tipMu.Unlock()
+	if !s.tipAt.IsZero() && s.now().Sub(s.tipAt) < tipEvery {
+		return s.tipH
+	}
+	tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	h, err := s.Tip(tctx)
+	if err != nil {
+		return s.tipH
+	}
+	s.tipH, s.tipAt = h, s.now()
+	return h
+}
+
+// answer is the rows of a question about one site, tip the chain's height
+// (0 unknown). The caller holds s.mu.
+func (s *Service) answer(q Query, site [32]byte, tip uint32) ([]*row, error) {
 	var rows []*row
 	m := s.bySite[site]
 	switch q.Kind {
@@ -528,6 +565,13 @@ func (s *Service) answer(q Query, site [32]byte) ([]*row, error) {
 				continue
 			}
 			if h := s.rows[r.hosting]; h == nil || h.spent {
+				continue
+			}
+			// Past its deadline the race is over whatever its hosting
+			// output shows here: the owner may reclaim it, and a
+			// settlement or reclaim carries no record a host admits, so
+			// this is how a host stops answering a closed race at all.
+			if tip > 0 && r.height > 0 && uint64(tip) > uint64(r.height)+uint64(r.terms.Deadline) {
 				continue
 			}
 			rows = append(rows, r)

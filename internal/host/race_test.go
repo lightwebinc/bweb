@@ -943,3 +943,39 @@ func TestRaceOneAddressOneServer(t *testing.T) {
 		t.Fatalf("paid %+v", p)
 	}
 }
+
+// A node advertising for terms holds the engine's answer to its own chain:
+// the engine goes on answering terms after the race settles (a payment
+// carries no record it admits), and the node stops counting them once the
+// hosting output's spend has mined.
+func TestTermsOpenFollowsTheChain(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	defer func() { x.h.Close() }()
+	objs := x.st.objs
+	a := r.node(r.serve(&server{objs: objs, wantHos: "www.example.com"}), x.site)
+	b := r.node(r.serve(&server{objs: objs}), x.site)
+	for _, n := range []*node{a, b} {
+		n.advertise(t, x.site)
+	}
+	if open, err := a.a.termsOpen(ctx, x.site); err != nil || open {
+		t.Fatalf("before any race: %t %v", open, err)
+	}
+	id, err := x.rc.Open(ctx, x.site, offer)
+	if err != nil {
+		t.Fatalf("open: %v (logs %v)", err, r.logs)
+	}
+	if open, err := a.a.termsOpen(ctx, x.site); err != nil || !open {
+		t.Fatalf("with the race open: %t %v", open, err)
+	}
+	if err := x.rc.Run(ctx, id, RunOptions{}); err != nil {
+		t.Fatalf("run: %v (logs %v)", err, r.logs)
+	}
+	if rc, _ := x.rc.Race(id); rc.State != RaceSettled {
+		t.Fatalf("not settled: %+v", rc)
+	}
+	if open, err := a.a.termsOpen(ctx, x.site); err != nil || open {
+		t.Fatalf("after the race settled, the engine's terms still counted open: %t %v", open, err)
+	}
+}

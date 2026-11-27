@@ -186,6 +186,25 @@ func TestTerms(t *testing.T) {
 	n.spend(transaction.Outpoint{Txid: *tx.TxID(), Index: 0}, tx) // the race settled or reclaimed
 	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}))
 
+	// Terms past their deadline are not answered, though nothing a host
+	// admits spends their hosting output: a settlement or a reclaim carries
+	// no record.
+	short := r.Terms()
+	short.Deadline = 2
+	tx3, beef3 := r.TermsTx(short, r.Owner)
+	n.submit(tx3, beef3, nil)
+	op3 := transaction.Outpoint{Txid: *tx3.TxID(), Index: 1}
+	n.m.LS.tipAt = time.Time{}
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}), op3)
+	for range 3 {
+		filler := transaction.NewTransaction()
+		filler.AddInput(sitetest.Coin(9))
+		r.C.Mine(filler)
+	}
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}), op3) // the tip is read at most every 10 s
+	n.m.LS.tipAt = time.Time{}
+	wantOutpoints(t, n.ask(Query{Kind: KindTerms, Site: site(r)}))
+
 	// Terms by another key are admitted on their own bytes, but are not
 	// the site's.
 	stranger := sitetest.NewParty(t, 12)
