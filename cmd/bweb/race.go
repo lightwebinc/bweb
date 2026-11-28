@@ -204,8 +204,10 @@ func openRacer(ctx context.Context, cfg *web.Config, outcomes bool, out io.Write
 }
 
 // auditCmd audits a settled race's paid servers, once or every interval
-// until its term ends. The wallet is opened for each round and closed
-// between them, so other commands of the publisher run in between.
+// until its term ends. The race is chosen once. The wallet is opened for
+// each round and closed between them, so other commands of the publisher
+// run in between. A looped audit ends at the term's end, or after five
+// rounds in a row that failed.
 func auditCmd(ctx context.Context, cfg *web.Config, race, site string, every time.Duration, outcomes bool, out io.Writer) error {
 	if race == "" && site == "" {
 		return errors.New("race audit needs -race or -site")
@@ -213,12 +215,13 @@ func auditCmd(ctx context.Context, cfg *web.Config, race, site string, every tim
 	if every != 0 && every < time.Minute {
 		return errors.New("race audit: -every is at least a minute")
 	}
+	id := race
+	failures := 0
 	for {
 		r, done, err := openRacer(ctx, cfg, outcomes, out)
 		if err != nil {
 			return err
 		}
-		id := race
 		if id == "" {
 			var ok bool
 			if id, ok = r.TermRace(site); !ok {
@@ -232,15 +235,21 @@ func auditCmd(ctx context.Context, cfg *web.Config, race, site string, every tim
 		case errors.Is(err, host.ErrTermOver):
 			fmt.Fprintf(out, "race %s: %v\n", id, err)
 			return nil
-		case err != nil && every == 0:
+		case err != nil && (every == 0 || errors.Is(err, host.ErrNotAudited) || ctx.Err() != nil):
 			return err
 		case err != nil:
+			if failures++; failures >= 5 {
+				return fmt.Errorf("race %s: five audit rounds in a row failed, the last: %w", id, err)
+			}
 			fmt.Fprintf(out, "race %s: audit: %v\n", id, err)
 		case every == 0:
 			return nil
+		default:
+			failures = 0
 		}
-		// About every, never on a beat a server could learn.
-		wait := time.Duration(float64(every) * (0.75 + 0.5*rand.Float64())) //nolint:gosec // timing jitter, not a secret
+		// About every, never on a beat a server could learn, and never
+		// less than a minute apart.
+		wait := max(time.Minute, time.Duration(float64(every)*(0.75+0.5*rand.Float64()))) //nolint:gosec // timing jitter, not a secret
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

@@ -384,9 +384,9 @@ bweb race reclaim -config bweb.json -race <race id>
 | `race open` | prints the race's id, mints the hosting terms beside a hosting output of the bounty, waits for their block and hands them to the engines. One race a site at a time |
 | `race run` | asks every engine for the site's advertisements, ranks the servers by the block of each one's first advertisement (read from the chain, not from an engine), challenges them in rank order until `K` have passed (at most `3K + 8` servers a run), publishes an outcome record for each challenge, and, once `K` have passed, pays them by rank in one transaction and sends each one its remittance at its advertised address (one held or not answered is sent again by the next `race run` for the race or its site, twelve times at most). With fewer, the race stays open and the command says so (and exits non-zero): run it again as servers arrive |
 | `race run -close` | settles with the servers that have passed when at least `t` have; otherwise closes the race with nothing paid |
-| `race run -retry` | challenges again the servers that failed, in this race or the site's last. Without it a server that failed is not challenged again in the same race, and one that failed in the site's last race (its challenge, or an audit during its term) is skipped for this one |
+| `race run -retry` | challenges again the servers that failed, in this race or the site's last. Without it a server that failed is not challenged again in the same race, and one that failed in the site's last race (its challenge, or its audits during the term) is skipped for this one |
 | `race run -outcomes=false` | publishes no outcome records (a race then needs no funding tree) |
-| `race audit` | while a settled race's term runs, challenges each server it paid again, at the address it advertises then, and publishes each outcome. A server that fails, or no longer advertises the site, is skipped by the site's next race. `-every 10m` repeats it at about that interval (jittered, at least a minute) until the term ends, opening the wallet only for each round |
+| `race audit` | while a settled race's term runs (counted from when the client saw the settlement mined), challenges each server it paid again, at the address it advertises then, and publishes each outcome. A server that no longer advertises the site fails unread. One whose latest audit failed, or at least half did, is skipped by the site's next race. `-every 10m` repeats it at three quarters to five quarters of that interval (at least a minute) until the term ends, or until five rounds in a row fail, opening the wallet only for each round |
 | `race show` | the races held; with `-race`, one race: its servers, their challenges, its settlement, each payee's remittance (`remitted`, or why it is not sent again), when its term ends and its audits |
 | `race reclaim` | spends an unpaid bounty back to the wallet, once the race's deadline has come |
 
@@ -403,8 +403,10 @@ bweb race reclaim -config bweb.json -race <race id>
 What a race costs beyond its bounty: the terms' own satoshi and three miner
 fees (the terms, the settlement, and a funding tree of one satoshi for each
 outcome record it may publish, 8 to 64 of them). Outcome records are not
-mined and pay no fee. Audits publish an outcome each; once the race's tree
-is used up, the next audit mints a tree of 64 and waits for its block.
+mined and pay no fee. Audits publish an outcome each. A race's tree used
+up, the next outcome mints another (of 64 outputs once the race is settled)
+and waits for its block; an outcome that could not be minted is published
+at the next run.
 
 Every transaction is written to `races.json` in the data directory, with
 the coin it spends, before it is sent; a command stopped at any point is

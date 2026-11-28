@@ -154,3 +154,34 @@ func TestRaceAudit(t *testing.T) {
 		}
 	}
 }
+
+// A server's audits tell against it when its latest failed or at least
+// half of them did: one blip it recovered from does not.
+func TestAuditFailed(t *testing.T) {
+	audits := func(pass ...bool) *Race {
+		rc := &Race{}
+		for _, p := range pass {
+			rc.Audits = append(rc.Audits, Audit{Host: "h", Pass: p}, Audit{Host: "other", Pass: true})
+		}
+		return rc
+	}
+	for _, c := range []struct {
+		pass []bool
+		want bool
+	}{
+		{nil, false},
+		{[]bool{true}, false},
+		{[]bool{false}, true},
+		{[]bool{true, false}, true},
+		{[]bool{false, true}, true},
+		{[]bool{false, true, true}, false},
+		{[]bool{false, false, true}, true},
+	} {
+		if got := auditFailed(audits(c.pass...), "h"); got != c.want {
+			t.Errorf("%v: %t, want %t", c.pass, got, c.want)
+		}
+	}
+	if auditFailed(audits(false), "nobody") {
+		t.Error("a host with no audits failed")
+	}
+}

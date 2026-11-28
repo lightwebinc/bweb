@@ -688,9 +688,9 @@ func (r *Racer) ranked(rc *Race, live map[string]bool) ([]*Cand, []storerec.Cand
 }
 
 // failedLast reports a host that failed in the site's last race before
-// this one, its challenge or an audit during that race's term: a
-// publisher's client skips such a server for a term (docs/spec.md section
-// 7).
+// this one: its challenge, or its audits during that race's term (the
+// latest failed, or at least half did). A publisher's client skips such a
+// server for a term (docs/spec.md section 7).
 func (r *Racer) failedLast(id string, rc *Race, host string) bool {
 	var last *Race
 	for _, oid := range r.Races() {
@@ -703,10 +703,8 @@ func (r *Racer) failedLast(id string, rc *Race, host string) bool {
 	if last == nil {
 		return false
 	}
-	for _, a := range last.Audits {
-		if a.Host == host && !a.Pass {
-			return true
-		}
+	if auditFailed(last, host) {
+		return true
 	}
 	for _, c := range last.Cands {
 		if c.Host == host {
@@ -1108,7 +1106,10 @@ func (r *Racer) publishOutcome(ctx context.Context, id string, rc *Race, c *Cand
 // carrier's id before it is sent, so the state names it.
 func (r *Racer) outcome(ctx context.Context, id string, rc *Race, ad string, samples, passed int, pass bool, at int64, token [32]byte, minted func(string)) (string, []string, error) {
 	if rc.Tree == nil || rc.Tree.BumpHex == "" || rc.TreeUsed >= rc.TreeOutputs {
-		return "", nil, errors.New("the race's outcome funding tree is used up")
+		// Used up, or not there yet: another, mined before it is used.
+		if err := r.ensureTree(ctx, id, rc); err != nil {
+			return "", nil, fmt.Errorf("the race's outcome funding tree: %w", err)
+		}
 	}
 	sid, _ := hex.DecodeString(rc.Site)
 	adTxid, adVout, err := parseAd(ad)
