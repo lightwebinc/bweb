@@ -5,6 +5,46 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- Remittances: once a race's settlement mines, `bweb race run` sends each
+  paid server a BRC-29 remittance at `/.well-known/bweb/settle` on the
+  address it passed at, and sends again one held or not answered at the
+  next run for the race or its site (twelve times at most). A node takes one
+  only when everything in it follows from the race; the payment enters the
+  wallet at once and is recorded at the next pass. The scan of the spend
+  stays, for a node that missed its remittance.
+- A payment enters a node's wallet once, ever: `remits/taken` keeps every
+  outpoint taken, by remittance or by the scan, and the chain is asked
+  about one taken before; a remittance sent again after the node spent its
+  payment does not put the coin back.
+- `bweb_remittances_total{result}`: taken, held, refused, busy, limited.
+- Audits during the term: `bweb race audit` challenges each server a
+  settled race paid again, at the address it advertises then, while the
+  race's term runs, and publishes each outcome; `-every` repeats it at a
+  jittered interval until the term ends. A server whose latest audit
+  failed, or at least half did, is skipped by the site's next race.
+- A node's own terms (`host.terms`: `minimum`, `per_gib_day`,
+  `largest_site_bytes`, `min_depth`), published at
+  `/.well-known/bweb/terms`; with `advertise` `terms`, a site is advertised
+  only while an open race of its owner meets them.
+- The in-process gateway lists a bucket (bstore 0.40.0's `Gateway.List`),
+  as the S3 face does.
+
+### Fixed
+
+- A node advertising for terms (the default) stopped renewing a site's
+  advertisement once the race that paid it closed, and could let it run
+  out inside the term it was paid for. It now advertises through every term
+  a race paid it for.
+
+### Changed
+
+- `race show` gives each payee's remittance, when a settled race's term
+  ends, and its audits.
+- A race's outcome funding tree, once used up, is replaced at the next
+  outcome (64 outputs for a settled race's audits).
+
 ## 0.9.0 - 2026-11-27
 
 ### Added

@@ -179,6 +179,16 @@ func serve() int {
 		adv.Submit = cfg.Engine.Submit
 		// Races pay the node; a publisher tells it at its settle route.
 		handler.Host = adv.Routes()
+		// host.terms price a site by its size, as the node's store lists it.
+		if l, ok := store.(web.Lister); ok && rec != nil {
+			adv.SiteBytes = func(ctx context.Context, site string) (uint64, error) {
+				b, ok := rec.Bucket(site)
+				if !ok {
+					return 0, errors.New("the site is not served here")
+				}
+				return web.BucketBytes(ctx, l, b)
+			}
+		}
 		n, sats := h.Balance()
 		log.Printf("bweb: host %s advertises at %s (%s), wallet %d output(s), %d satoshis", h.Identity(), cfg.Host.URL, cfg.Host.Advertise, n, sats)
 		go func() {

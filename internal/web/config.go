@@ -108,9 +108,32 @@ type HostConfig struct {
 	// renewed (default a quarter of the term).
 	TermSeconds        int `json:"term_seconds,omitempty"`
 	RenewBeforeSeconds int `json:"renew_before_seconds,omitempty"`
+	// Terms are what this node asks to serve a site for one term:
+	// published at TermsPath, and, with Advertise "terms", applied: a
+	// site is advertised only while an open race of its owner meets them.
+	Terms *TermsConfig `json:"terms,omitempty"`
 
 	rpcPass string
 }
+
+// TermsConfig is a node's own hosting terms (docs/spec.md section 7).
+type TermsConfig struct {
+	// Minimum is the least, in satoshis, a race's lowest paid rank must
+	// get for one term.
+	Minimum uint64 `json:"minimum,omitempty"`
+	// PerGiBDay is satoshis for each GiB of the site and each day of the
+	// term: the price grows with both. Zero prices by Minimum alone.
+	PerGiBDay uint64 `json:"per_gib_day,omitempty"`
+	// LargestSite is the most bytes a site served may hold; zero is no
+	// bound.
+	LargestSite uint64 `json:"largest_site_bytes,omitempty"`
+	// MinDepth is how many blocks deep a race's terms must be before the
+	// node advertises for them: 1, the default, is mined; at most 1,008.
+	MinDepth uint32 `json:"min_depth,omitempty"`
+}
+
+// MaxTermsDepth bounds TermsConfig.MinDepth: a week of blocks.
+const MaxTermsDepth = 1008
 
 // Spec is the chain settings as bstore's chaincfg reads them.
 func (h HostConfig) Spec() chaincfg.Spec {
@@ -136,10 +159,18 @@ func (h *HostConfig) check() error {
 		return fmt.Errorf("host: %w", err)
 	}
 	if h.URL == "" {
-		if h.Location != "" || h.Country != "" || h.Subdivision != "" || h.Advertise != "" || h.TermSeconds != 0 || h.RenewBeforeSeconds != 0 {
+		if h.Location != "" || h.Country != "" || h.Subdivision != "" || h.Advertise != "" || h.TermSeconds != 0 || h.RenewBeforeSeconds != 0 || h.Terms != nil {
 			return errors.New("host: url is required with the advertisement settings")
 		}
 		return nil
+	}
+	if t := h.Terms; t != nil {
+		if t.MinDepth == 0 {
+			t.MinDepth = 1
+		}
+		if t.MinDepth > MaxTermsDepth {
+			return fmt.Errorf("host.terms: min_depth is 1 to %d", MaxTermsDepth)
+		}
 	}
 	if h.Advertise == "" {
 		h.Advertise = "terms"

@@ -259,15 +259,63 @@ auditor read.
 | `host.location` | with `host.url` | | the node's IATA metro code, three upper-case letters |
 | `host.country` | with `host.url` | | ISO 3166-1 alpha-2 |
 | `host.subdivision` | no | none | ISO 3166-2, in that country (`US-CA`) |
-| `host.advertise` | no | `terms` | `terms`: advertise a site only while it has hosting terms open. `always`: every site served |
+| `host.advertise` | no | `terms` | `terms`: advertise a site only while it has hosting terms open (that meet `host.terms`, when set), and through any term a race paid this node for, so the publisher can audit it. `always`: every site served |
 | `host.term_seconds` | no | `86400` | how long an advertisement lasts. From 600 to a year |
 | `host.renew_before_seconds` | no | a quarter of the term | how long before its expiry an advertisement is renewed |
+| `host.terms` | no | none | the node's own hosting terms (below): published at `/.well-known/bweb/terms`, and, with `advertise` `terms`, applied |
+
+### The node's own terms
+
+A node says what it asks to serve a site for one term, and with
+`host.advertise` `terms` it advertises a site only while an open race of the
+site's owner meets that ([spec.md](spec.md) section 7):
+
+```json
+"terms": { "minimum": 2000, "per_gib_day": 250, "largest_site_bytes": 10737418240, "min_depth": 1 }
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `minimum` | 0 | the least, in satoshis, a race's lowest paid rank must get for one term |
+| `per_gib_day` | 0 | satoshis for each GiB of the site and each day of the term, rounded up: a site of 2 GiB for a 12-hour term at 250 asks 250. Zero prices by `minimum` alone |
+| `largest_site_bytes` | none | the largest site the node takes |
+| `min_depth` | 1 | blocks deep a race's terms must be before the node advertises for them (1 is mined), at most 1,008 |
+
+A race meets them when its terms are the site owner's, at least `min_depth`
+blocks deep under the node's own headers, the site is no larger than
+`largest_site_bytes`, and the race's lowest paid rank gets at least the
+node's price: the larger of `minimum` and `per_gib_day` for the site's size
+and the race's term. The site's size is what the node's store lists for its
+bucket (either kind of store lists, within two minutes), kept ten minutes.
+A listing that fails is tried again after a minute, and the last size
+listed stands for an hour meanwhile; with none, terms that price by size
+or bound it are not met. A race that does not meet them is logged with the
+reason, once:
+
+```text
+bweb: advertise: site <id>: no open race meets this node's terms (race <id>: its lowest paid rank gets 12426 satoshis; this node asks 15000 for this site and term); not advertised
+```
+
+`GET /.well-known/bweb/terms`, on any host name, answers them, as a
+provider's terms are answered, for a publisher deciding what to offer:
+
+```json
+{"service": "bweb", "terms": 1, "advertise": "terms", "settle": "/.well-known/bweb/settle",
+ "location": {"location": "LAX", "country": "US", "subdivision": "US-CA"},
+ "hosting": {"minimum": 2000, "perGiBDay": 250, "largestSite": 10737418240, "minDepth": 1}}
+```
+
+The document informs; the node's decision to advertise is what holds a
+race to its terms. With `advertise` `always` a node publishes its terms but
+advertises every site it serves; the document's `advertise` says which. A
+node without `host.terms` answers the same document without `hosting`, and
+in `terms` mode advertises for any open race.
 
 What the node does, by itself:
 
 | When | It |
 | --- | --- |
-| A served site has no advertisement (and, with `terms`, has terms open) | mints one. Every advertisement due at one time, first or renewal, goes in one transaction paid by one wallet coin, 64 to a transaction; the change returns to the wallet. Up to 64 sites take one block; each further 64 take a further coin, or wait a block for the change |
+| A served site has no advertisement (and, with `terms`, has terms open that meet `host.terms`) | mints one. Every advertisement due at one time, first or renewal, goes in one transaction paid by one wallet coin, 64 to a transaction; the change returns to the wallet. Up to 64 sites take one block; each further 64 take a further coin, or wait a block for the change |
 | An advertisement is within `renew_before_seconds` of its expiry | renews it with a successor that spends it, so it keeps its place in a race |
 | `host.url` or the location changes | renews at once, saying the new values |
 | A transaction mines | submits it, alone with its proof, to the site's topic at the engine |

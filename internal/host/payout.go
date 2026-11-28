@@ -40,6 +40,7 @@ type Watched struct {
 	Owner     string `json:"owner"` // the publisher's key
 	K         int    `json:"k"`
 	Satoshis  uint64 `json:"satoshis"`
+	Term      uint64 `json:"term,omitempty"`
 	Seen      int64  `json:"seen"`
 }
 
@@ -52,6 +53,10 @@ type Payout struct {
 	Rank     int    `json:"rank"`
 	Satoshis uint64 `json:"satoshis"`
 	Height   uint32 `json:"height"`
+	// Until is when the term this payment bought ends, by this node's
+	// clock: until then the node keeps advertising the site, whatever
+	// races are open, so it stays a server the publisher can audit.
+	Until int64 `json:"until,omitempty"`
 }
 
 // Payouts is a copy of the payments the host has taken.
@@ -154,7 +159,7 @@ func (a *Advertiser) remember(ctx context.Context, site string) (bool, error) {
 			a.st.Races = map[string]*Watched{}
 		}
 		a.st.Races[id] = &Watched{Site: site, Txid: id, Vout: t.Vout, TermsVout: at, Owner: hex.EncodeToString(t.Owner),
-			K: int(t.K), Satoshis: t.Satoshis, Seen: a.Now().Unix()} //nolint:gosec // bounded by the record
+			K: int(t.K), Satoshis: t.Satoshis, Term: t.Term, Seen: a.Now().Unix()} //nolint:gosec // bounded by the record
 		a.Logf("bweb: site %s: race %s open: %d satoshis to the first %d of at least %d", site, id, t.Satoshis, t.K, t.T)
 		changed = true
 	}
@@ -288,7 +293,20 @@ func (a *Advertiser) collect(ctx context.Context, w *Watched) (bool, error) {
 		// A remittance took it first.
 		return true, nil
 	}
-	a.addPayout(Payout{Site: w.Site, Race: w.Txid, Txid: by, Vout: found.Vout, Rank: rank, Satoshis: found.Satoshis, Height: height})
+	a.addPayout(Payout{Site: w.Site, Race: w.Txid, Txid: by, Vout: found.Vout, Rank: rank, Satoshis: found.Satoshis, Height: height,
+		Until: a.Now().Unix() + int64(w.Term)}) //nolint:gosec // a term is at most 366 days
 	a.Logf("bweb: site %s: paid %d satoshis at rank %d by race %s (%s.%d)", w.Site, found.Satoshis, rank, w.Txid, by, found.Vout)
 	return true, nil
+}
+
+// paidThrough is when the last term a race paid this node for the site
+// ends, Unix seconds; zero when none did.
+func (a *Advertiser) paidThrough(site string) int64 {
+	until := a.st.Paid[site]
+	for _, p := range a.st.Payouts {
+		if p.Site == site && p.Until > until {
+			until = p.Until
+		}
+	}
+	return until
 }
