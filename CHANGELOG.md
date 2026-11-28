@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.10.0 - 2026-11-28
+
 ### Added
 
 - Remittances: once a race's settlement mines, `bweb race run` sends each
