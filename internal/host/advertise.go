@@ -269,8 +269,10 @@ func (a *Advertiser) Pass(ctx context.Context) {
 		}
 		// Once a start: an advertisement marked published that its engine
 		// no longer lists (the engine lost its state, or the site's topic
-		// changed) is published again, not left until its renewal.
-		if ad != nil && ad.Published && !a.rechecked[site] {
+		// changed) is published again, not left until its renewal. One past
+		// its expiry is no candidate anywhere, and is left alone.
+		live := ad != nil && ad.Expiry > uint64(a.Now().Unix()) //nolint:gosec // a clock after 1970
+		if live && ad.Published && !a.rechecked[site] {
 			if held, err := a.adHeld(ctx, site, ad); err == nil {
 				if a.rechecked == nil {
 					a.rechecked = map[string]bool{}
@@ -282,7 +284,7 @@ func (a *Advertiser) Pass(ctx context.Context) {
 				}
 			}
 		}
-		if ad != nil && !ad.Published {
+		if live && !ad.Published {
 			// One the engine will not take is still renewed in its time.
 			if err := a.publish(ctx, site, ad); err != nil && ctx.Err() == nil {
 				a.say(site, "site %s: %v", site, err)

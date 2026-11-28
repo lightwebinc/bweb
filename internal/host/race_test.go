@@ -50,9 +50,10 @@ func siteContent() content {
 // store is the publisher's store over content: a Reference that pages two
 // keys at a time and answers one byte range.
 type store struct {
-	objs content
-	fail bool
-	bad  map[string]bool // keys listed and not served
+	objs     content
+	fail     bool
+	bad      map[string]bool // keys listed and not served
+	failOnce map[string]int  // keys whose next reads fail, so many times
 }
 
 func (s *store) List(_ context.Context, _, after string) ([]web.Object, bool, error) {
@@ -80,6 +81,10 @@ func (s *store) List(_ context.Context, _, after string) ([]web.Object, bool, er
 func (s *store) Read(_ context.Context, _, key string, head bool, cond http.Header) (*web.Answer, error) {
 	if s.fail || s.bad[key] {
 		return nil, errors.New("store down")
+	}
+	if s.failOnce[key] > 0 {
+		s.failOnce[key]--
+		return nil, errors.New("store down for a moment")
 	}
 	b, ok := s.objs[key]
 	if !ok {

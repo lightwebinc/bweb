@@ -5,6 +5,16 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Fixed
+
+- An audit round stopped at the first server whose challenge the
+  publisher's own store could not judge, leaving the servers after it
+  unaudited. That server now gets no verdict and the round goes on. A race
+  still stops there: passing over a server could pay one ranked below it.
+- At a start, a node checked and published again advertisements past their
+  expiry, for sites it no longer serves; the engine refused them. An
+  expired advertisement is now left alone.
+
 ## 0.10.0 - 2026-11-28
 
 ### Added

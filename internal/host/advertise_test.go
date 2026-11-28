@@ -1033,3 +1033,32 @@ func TestAdvertiseRepublishesWhatTheEngineLost(t *testing.T) {
 		t.Fatalf("published again on a later pass: %d", n)
 	}
 }
+
+// At a start, an advertisement past its expiry is left alone: it is no
+// candidate anywhere, so it is not checked at the engine or published
+// again, for a site no longer served as for one served.
+func TestAdvertiseLeavesExpired(t *testing.T) {
+	r := newRig(t)
+	r.eng.terms[siteA] = true
+	r.served = []string{siteA}
+	a, h := r.advertiser()
+	defer h.Close()
+	a.Pass(context.Background())
+	if ad := a.Ads()[siteA]; !ad.Published {
+		t.Fatalf("not advertised: %+v", ad)
+	}
+	// Stopped, the site dropped and the engine's state lost; started again
+	// after the advertisement ran out.
+	h.Close()
+	r.served = nil
+	r.eng.mu.Lock()
+	r.eng.beefs[siteA], r.eng.held = nil, map[string]map[string]bool{}
+	r.eng.mu.Unlock()
+	r.now = r.now.Add(48 * time.Hour)
+	took := len(r.took())
+	a, h = r.advertiser()
+	a.Pass(context.Background())
+	if len(r.took()) != took || strings.Contains(strings.Join(r.logs, "\n"), "publishing it again") {
+		t.Fatalf("an expired advertisement was published again: %v", r.logs)
+	}
+}

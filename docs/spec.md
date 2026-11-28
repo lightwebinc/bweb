@@ -349,7 +349,8 @@ own challenge (its `checkC` reads and first-byte bound) at the address the
 server advertises then, its outcome record published as a race's are. A
 server that no longer advertises the site fails unread, as does one that
 advertises an address a server paid at a better rank is dialed at. An
-audit the publisher's own store could not judge records nothing. A server
+audit the publisher's own store could not judge records nothing, and the
+round goes on to the servers after it. A server
 whose latest audit failed, or at least half of whose audits did, loses its
 place in the site's next race; what it was paid stays paid. A server that
 advertises only for open terms goes on advertising a site through every

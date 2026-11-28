@@ -185,3 +185,35 @@ func TestAuditFailed(t *testing.T) {
 		t.Error("a host with no audits failed")
 	}
 }
+
+// An audit the publisher's own store cannot judge gives that server no
+// verdict, and the round goes on to the servers after it.
+func TestAuditGoesOnPastNoVerdict(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	defer func() { x.h.Close() }()
+	for i := 0; i < 2; i++ {
+		r.node(r.serve(&server{objs: x.st.objs}), x.site).advertise(t, x.site)
+	}
+	id, err := x.rc.Open(ctx, x.site, offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.rc.Run(ctx, id, RunOptions{}); err != nil {
+		t.Fatalf("run: %v (logs %v)", err, r.logs)
+	}
+	// The first challenge's index document read fails at the store.
+	x.st.failOnce = map[string]int{"index.html": 1}
+	if err := x.rc.Audit(ctx, id); err != nil {
+		t.Fatalf("audit: %v (logs %v)", err, r.logs)
+	}
+	rc, _ := x.rc.Race(id)
+	py := rc.Settlement.Payees
+	if len(rc.Audits) != 1 || rc.Audits[0].Host != py[1].Host || !rc.Audits[0].Pass {
+		t.Fatalf("audits %+v (payees %+v; logs %v)", rc.Audits, py, r.logs)
+	}
+	if !strings.Contains(strings.Join(r.logs, "\n"), "no verdict") {
+		t.Fatalf("no log says no verdict: %v", r.logs)
+	}
+}
