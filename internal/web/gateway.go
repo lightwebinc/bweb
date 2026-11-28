@@ -47,6 +47,21 @@ func (s *GatewayStore) AddBucket(bucket, owner, id string) error {
 	return err
 }
 
+// List is a page of a bucket's objects in key order after a key, as the
+// gateway proves them (bstore's Gateway.List): what a challenge reads keys
+// from, and what a node's terms size a site by.
+func (s *GatewayStore) List(ctx context.Context, bucket, after string) ([]Object, bool, error) {
+	objs, more, err := s.g.List(ctx, bucket, after)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]Object, len(objs))
+	for i, o := range objs {
+		out[i] = Object{Key: o.Key, ETag: o.ETag, Size: o.Size}
+	}
+	return out, more, nil
+}
+
 // Close stops the gateway.
 func (s *GatewayStore) Close() error { return s.g.Close() }
 

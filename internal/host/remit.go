@@ -79,14 +79,17 @@ type remitError struct {
 func (e *remitError) Error() string { return e.Msg }
 
 // Routes answers the host's own routes on the node's server
-// (web.Server.Host): the settle route.
+// (web.Server.Host): the settle route and the terms.
 func (a *Advertiser) Routes() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != web.SettlePath {
+		switch r.URL.Path {
+		case web.SettlePath:
+			a.settleRoute(w, r)
+		case web.TermsPath:
+			a.termsRoute(w, r)
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		a.settleRoute(w, r)
 	})
 }
 
@@ -284,7 +287,8 @@ func (a *Advertiser) take(ctx context.Context, c *remitted) (*Payout, error) {
 		return nil, errors.New("the terms are not the site owner's")
 	}
 	txid := stx.TxID().String()
-	p := &Payout{Site: c.site, Race: c.race, Txid: txid, Vout: rm.OutputIndex, Rank: rm.Rank, Satoshis: out.Satoshis, Height: stx.MerklePath.BlockHeight}
+	p := &Payout{Site: c.site, Race: c.race, Txid: txid, Vout: rm.OutputIndex, Rank: rm.Rank, Satoshis: out.Satoshis, Height: stx.MerklePath.BlockHeight,
+		Until: a.Now().Unix() + int64(c.terms.Term)} //nolint:gosec // a term is at most 366 days
 	op := outpoint(txid, rm.OutputIndex)
 	// Once, ever: a remittance stays valid after the node spends what it
 	// paid, and anyone can send it again.

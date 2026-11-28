@@ -351,9 +351,25 @@ server that no longer advertises the site fails unread, as does one that
 advertises an address a server paid at a better rank is dialed at. An
 audit the publisher's own store could not judge records nothing. A server
 whose latest audit failed, or at least half of whose audits did, loses its
-place in the site's next race; what it was paid stays paid. A race settled
+place in the site's next race; what it was paid stays paid. A server that
+advertises only for open terms goes on advertising a site through every
+term a race paid it for, closed as the race is. A race settled
 before its client kept the settlement's time counts the term from the last
 pass it paid for.
+
+**A server's own terms.** A node may say what it asks to serve a site for
+one term, at `/.well-known/bweb/terms` on its advertised URL, as a provider
+answers its terms: `{"service": "bweb", "terms": 1, "hosting": {"minimum",
+"perGiBDay", "largestSite", "minDepth"}, "location", "settle"}`. The
+document informs a publisher deciding what to offer; what binds a node is
+its own decision to advertise. A node that advertises by its terms does so
+only while an open race of the site's owner meets them: the terms at least
+`minDepth` blocks deep under its own headers, the site no larger than
+`largestSite` bytes as its own store lists it, and the race's lowest paid
+rank (`storerec.Payouts(satoshis, K)` at rank `K`) at least its price, the
+larger of `minimum` and `perGiBDay` for each GiB of the site and day of the
+term, rounded up. A challenge is reads, which a node answers as it answers
+any reader, so the terms name no count of free samples.
 
 **Reclaim.** A hosting output not spent by a settlement may be spent back
 by its owner once `deadline` blocks have passed since it mined. Nothing on

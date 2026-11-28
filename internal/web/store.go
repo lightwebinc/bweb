@@ -243,6 +243,35 @@ const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 // Object is one object of a listing: the challenge package's type.
 type Object = challenge.Object
 
+// Lister lists a bucket's objects in key order, a page at a time after a
+// key: the S3 face and the in-process gateway both do.
+type Lister interface {
+	List(ctx context.Context, bucket, after string) ([]Object, bool, error)
+}
+
+// maxSizePages bounds the pages BucketBytes reads: a million objects.
+const maxSizePages = 1000
+
+// BucketBytes is the bytes a bucket's objects hold, as l lists them.
+func BucketBytes(ctx context.Context, l Lister, bucket string) (uint64, error) {
+	var n uint64
+	after := ""
+	for i := 0; i < maxSizePages; i++ {
+		objs, more, err := l.List(ctx, bucket, after)
+		if err != nil {
+			return 0, err
+		}
+		for _, o := range objs {
+			n += o.Size
+		}
+		if !more || len(objs) == 0 {
+			return n, nil
+		}
+		after = objs[len(objs)-1].Key
+	}
+	return 0, fmt.Errorf("bucket %s lists more than %d pages", bucket, maxSizePages)
+}
+
 // listXML is the part of a ListObjectsV2 answer List reads.
 type listXML struct {
 	IsTruncated bool `xml:"IsTruncated"`

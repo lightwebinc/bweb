@@ -50,6 +50,7 @@ type Records struct {
 	// served is the sites served now, for Served; publish replaces it.
 	servedMu sync.Mutex
 	served   []string
+	buckets  map[string]string // the S3 name of each served site's bucket
 
 	// AddBucket, when set, makes the node's store serve a bucket a site's
 	// record names (its identifier, owner and id, as hex): sites on
@@ -324,15 +325,26 @@ func (r *Records) publish() {
 	}
 	r.srv.SetSites(sites)
 	var served []string
+	buckets := map[string]string{}
 	for _, w := range r.watched {
 		if w.site != nil && w.site.Public {
 			served = append(served, w.hex)
+			buckets[w.hex] = w.site.Bucket
 		}
 	}
 	r.servedMu.Lock()
-	r.served = served
+	r.served, r.buckets = served, buckets
 	r.servedMu.Unlock()
 	r.srv.Metrics.served(len(served))
+}
+
+// Bucket is the S3 name of the bucket a record site served now is read
+// from.
+func (r *Records) Bucket(site string) (string, bool) {
+	r.servedMu.Lock()
+	defer r.servedMu.Unlock()
+	b, ok := r.buckets[site]
+	return b, ok && b != ""
 }
 
 // Served are the record sites served now: those with a token that says

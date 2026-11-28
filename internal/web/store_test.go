@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -96,5 +97,46 @@ func TestStoreList(t *testing.T) {
 	bad, _ := NewS3Store(StoreConfig{Endpoint: srv.URL, Region: "us-east-1", AccessKey: "AK", Secret: "other"})
 	if _, _, err := bad.List(ctx, "docs", ""); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("a wrong secret: %v", err)
+	}
+}
+
+// pagedLister lists keys k0..kN-1 of size i+1, three a page.
+type pagedLister struct {
+	n     int
+	fail  bool
+	calls int
+}
+
+func (p *pagedLister) List(_ context.Context, _, after string) ([]Object, bool, error) {
+	p.calls++
+	if p.fail {
+		return nil, false, errors.New("no listing")
+	}
+	var out []Object
+	for i := 0; i < p.n; i++ {
+		k := fmt.Sprintf("k%03d", i)
+		if k <= after {
+			continue
+		}
+		if len(out) == 3 {
+			return out, true, nil
+		}
+		out = append(out, Object{Key: k, Size: uint64(i + 1)})
+	}
+	return out, false, nil
+}
+
+// A bucket's size is every page's objects added up, the next page asked
+// after the last key; a listing that fails is an error, not a size.
+func TestBucketBytes(t *testing.T) {
+	l := &pagedLister{n: 10}
+	if n, err := BucketBytes(context.Background(), l, "b"); err != nil || n != 55 || l.calls != 4 {
+		t.Fatalf("ten objects: %d %v, %d pages", n, err, l.calls)
+	}
+	if n, err := BucketBytes(context.Background(), &pagedLister{}, "b"); err != nil || n != 0 {
+		t.Fatalf("empty: %d %v", n, err)
+	}
+	if _, err := BucketBytes(context.Background(), &pagedLister{n: 4, fail: true}, "b"); err == nil {
+		t.Fatal("a failed listing gave a size")
 	}
 }

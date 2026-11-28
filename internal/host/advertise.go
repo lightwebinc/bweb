@@ -160,6 +160,11 @@ type Advertiser struct {
 	remits *web.AddrLimit
 	taken  *ledger
 
+	// SiteBytes, when set, is a served site's size as the node's store
+	// lists it: what host.terms prices by. size keeps each for a while.
+	SiteBytes func(ctx context.Context, site string) (uint64, error)
+	size      sizes
+
 	// rechecked is the sites whose published advertisement this run has
 	// found listed by the engine (or not, and published again).
 	rechecked map[string]bool
@@ -352,7 +357,10 @@ func (a *Advertiser) due(ctx context.Context, site string, ad *Ad) (*due, error)
 	if ad != nil && ad.says(&a.cfg) && ad.Expiry > now+uint64(a.cfg.RenewBeforeSeconds) { //nolint:gosec // checked positive
 		return nil, nil
 	}
-	if a.cfg.Advertise == "terms" {
+	// A term a race paid this node for runs on after the race is closed:
+	// the node goes on advertising the site through it, so the publisher
+	// can audit it.
+	if a.cfg.Advertise == "terms" && a.paidThrough(site) <= int64(now) { //nolint:gosec // a clock after 1970
 		open, err := a.termsOpen(ctx, site)
 		if err != nil {
 			return nil, fmt.Errorf("asking the engine for hosting terms: %w", err)
@@ -384,6 +392,16 @@ func (a *Advertiser) termsOpen(ctx context.Context, site string) (bool, error) {
 	}
 	if len(answers) == 0 {
 		return false, nil
+	}
+	if a.cfg.Terms != nil {
+		// The node's own terms decide, each race held to them.
+		var txs []*transaction.Transaction
+		for _, o := range answers[0].Answer.Outputs {
+			if tx, err := transaction.NewTransactionFromBEEF(o.Beef); err == nil {
+				txs = append(txs, tx)
+			}
+		}
+		return a.openTerms(ctx, site, txs), nil
 	}
 	for _, o := range answers[0].Answer.Outputs {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
