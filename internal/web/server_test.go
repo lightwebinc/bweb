@@ -60,7 +60,7 @@ func testServer(t *testing.T, denyLines string) (*Server, *memStore, string) {
 		{ID: "site_one", Hosts: []string{"One.Example"}, Bucket: "b1", Error: "404.html", Public: true, Headers: []HeaderRule{
 			{Prefix: "/css/", Set: map[string]string{"Cache-Control": "max-age=3600"}},
 			{Suffix: ".html", Set: map[string]string{"Cache-Control": "no-cache", "X-Frame-Options": "DENY"}},
-			{Set: map[string]string{"Cache-Control": "max-age=60"}},
+			{Set: map[string]string{"Cache-Control": "max-age=60", "Bweb-Site": "site_two", "Bweb-Root": "ff"}},
 		}},
 		{ID: "site_two", Hosts: []string{"two.example"}, Bucket: "b2"},
 	}}
@@ -338,4 +338,23 @@ type busyStore struct{}
 
 func (busyStore) Read(context.Context, string, string, bool, http.Header) (*Answer, error) {
 	return nil, ErrBusy
+}
+
+// The node's own headers name what it serves: the site, and the object's
+// closure root when the store proved one. A site's rules never set them, so
+// a site cannot pass its pages off as another's; the error document's root
+// is not the missing path's.
+func TestNodeHeaders(t *testing.T) {
+	s, _, _ := testServer(t, "")
+	w := get(s, "GET", "one.example", "/css/site.css")
+	if w.Code != 200 || w.Header().Get("Bweb-Site") != "site_one" || w.Header().Get("Bweb-Root") != "aa11" {
+		t.Fatalf("an object: %d site %q root %q", w.Code, w.Header().Get("Bweb-Site"), w.Header().Get("Bweb-Root"))
+	}
+	w = get(s, "GET", "one.example", "/a%20b/%C3%A9.txt")
+	if w.Header().Get("Bweb-Site") != "site_one" || w.Header().Get("Bweb-Root") != "" {
+		t.Fatalf("a rule set the node's headers: site %q root %q", w.Header().Get("Bweb-Site"), w.Header().Get("Bweb-Root"))
+	}
+	if w := get(s, "GET", "one.example", "/nope"); w.Code != 404 || w.Header().Get("Bweb-Root") != "" || w.Header().Get("Bweb-Site") != "site_one" {
+		t.Fatalf("the error document: %d root %q", w.Code, w.Header().Get("Bweb-Root"))
+	}
 }

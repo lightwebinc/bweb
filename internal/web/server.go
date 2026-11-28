@@ -259,11 +259,19 @@ func (s *Server) send(w http.ResponseWriter, site *Site, p string, a *Answer, st
 			continue
 		}
 		for name, v := range r.Set {
-			if c := http.CanonicalHeaderKey(name); !set[c] {
+			// The node's own headers name what it serves (Bweb-Site,
+			// Bweb-Root): a site's rules never set them, or a site could
+			// pass its pages off as another's to whoever reports them.
+			if c := http.CanonicalHeaderKey(name); !set[c] && !strings.HasPrefix(c, "Bweb-") {
 				set[c] = true
 				h.Set(c, v)
 			}
 		}
+	}
+	// The object's closure root, as the store proved it: what a deny entry
+	// root: names. Not for the error document, which is not what was asked.
+	if a.Root != "" && status != http.StatusNotFound {
+		h.Set("Bweb-Root", a.Root)
 	}
 	if head || status == http.StatusNotModified {
 		w.WriteHeader(status)

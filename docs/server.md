@@ -41,6 +41,18 @@ Then the site's header rules are applied, by the key served
 `206`, a matching `If-None-Match` answers `304`, and a failed precondition
 `412` or `416`, as from any web server.
 
+The node's own headers, which a site's rules never set, so no site can
+pass its pages off as another's:
+
+| Header | |
+| --- | --- |
+| `Bweb-Site` | the site served, on every answer for a site |
+| `Bweb-Root` | the object's closure root, as the store proved it (the in-process gateway, or a gateway that names it), on an object's answer; not on the error document |
+
+`bweb whois URL` reads them, and with `-engine` the site's records, to turn
+a URL into what a report or a deny entry names
+([operations.md](operations.md)).
+
 ## Refusals and failures
 
 | Answer | When | `Retry-After` |
