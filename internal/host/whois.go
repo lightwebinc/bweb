@@ -7,12 +7,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
+	"github.com/lightwebinc/bcommon/hostset"
 	"github.com/lightwebinc/bcommon/lookup"
 
 	"github.com/lightwebinc/bweb/siterec"
@@ -23,8 +25,10 @@ import (
 // engine's records say of the site (its owner, its bucket, the races open
 // for it, the servers advertising it), with the deny entries that would
 // refuse it. It is what a reporter or an operator's staff asks before a
-// report or a refusal (1bsv-ops abuse-plan S1). The node's word is the
-// node's: the engine's records are the site owner's and the servers' own.
+// report or a refusal. The node's word is the node's. The engine's records
+// are read as it answers them, each site record held to its site id (the
+// hash of its owner's key and first outpoint) and each race to the site and
+// its owner, but their proofs are not checked: ask an engine you trust.
 type Whois struct {
 	URL    string `json:"url"`
 	Host   string `json:"host"`
@@ -88,7 +92,11 @@ func LookupURL(ctx context.Context, client *http.Client, engine, raw string) (*W
 	} else {
 		res.Body.Close()
 		w.Status = res.StatusCode
-		w.Site = strings.ToLower(res.Header.Get("Bweb-Site"))
+		if site := strings.ToLower(res.Header.Get("Bweb-Site")); isHex32(site) {
+			w.Site = site
+		} else if site != "" {
+			w.Notes = append(w.Notes, "the node named a site that is not a site id")
+		}
 		if et := strings.Trim(res.Header.Get("Etag"), `"`); isHex32(strings.ToLower(et)) {
 			w.SHA256 = strings.ToLower(et)
 		}
@@ -105,10 +113,12 @@ func LookupURL(ctx context.Context, client *http.Client, engine, raw string) (*W
 
 // fromEngine fills in what the engine's records say of the site.
 func (w *Whois) fromEngine(ctx context.Context, engine string) {
+	w.Notes = append(w.Notes, "the engine's records are read as it answers them: their proofs are not checked here, so ask an engine you trust")
+	hs := &hostset.Client{MaxBody: 8 << 20}
 	ask := func(q map[string]string) []lookup.Output {
 		qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		answers, err := lookup.Query(qctx, nil, engine, lookup.Question{Service: siterec.LookupService, Query: q})
+		answers, err := lookup.Query(qctx, hs, engine, lookup.Question{Service: siterec.LookupService, Query: q})
 		if err != nil {
 			w.Notes = append(w.Notes, fmt.Sprintf("the engine, asked for %s: %v", q["kind"], err))
 			return nil
@@ -118,41 +128,64 @@ func (w *Whois) fromEngine(ctx context.Context, engine string) {
 		}
 		return answers[0].Answer.Outputs
 	}
+	// A site record holds together when its site id is the hash of its
+	// owner's key and its chain's first outpoint: no record can name
+	// another owner for this site.
+	whole := func(rec *siterec.Site) bool {
+		id := siterec.SiteID(rec.Owner, rec.OriginTxid, rec.OriginVout)
+		return id == rec.Site
+	}
 	if w.Site == "" && net.ParseIP(w.Host) == nil {
-		// The node named no site: the records that claim the URL's host.
+		// The node named no site: the newest record that claims the URL's
+		// host. A claim, not ownership.
+		var best *siterec.Site
 		for _, o := range ask(map[string]string{"kind": "host", "host": w.Host}) {
-			if tx, err := transaction.NewTransactionFromBEEF(o.Beef); err == nil {
-				if rec, _, err := siterec.ReadSite(tx); err == nil {
-					w.Site = hex.EncodeToString(rec.Site[:])
-					w.Notes = append(w.Notes, "the site is the record that claims the host: the node named none")
-					break
-				}
+			tx, err := transaction.NewTransactionFromBEEF(o.Beef)
+			if err != nil {
+				continue
 			}
+			rec, _, err := siterec.ReadSite(tx)
+			if err != nil || !whole(rec) || !slices.Contains(rec.Hosts, w.Host) {
+				continue
+			}
+			if best == nil || rec.Seq > best.Seq {
+				best = rec
+			}
+		}
+		if best != nil {
+			w.Site = hex.EncodeToString(best.Site[:])
+			w.Notes = append(w.Notes, "the site is the newest record that claims the host, a claim and not ownership: the node named none")
 		}
 	}
 	if !isHex32(w.Site) {
 		return
 	}
+	var newest *siterec.Site
 	for _, o := range ask(map[string]string{"kind": "site", "site": w.Site}) {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
 		if err != nil {
 			continue
 		}
 		rec, _, err := siterec.ReadSite(tx)
-		if err != nil || hex.EncodeToString(rec.Site[:]) != w.Site {
+		if err != nil || hex.EncodeToString(rec.Site[:]) != w.Site || !whole(rec) {
 			continue
 		}
-		w.Owner, w.Bucket, w.Hosts, w.Seq, w.Token = hex.EncodeToString(rec.Owner), rec.Bucket, rec.Hosts, rec.Seq, tx.TxID().String()
-		for _, h := range rec.Hosts {
-			w.Named = w.Named || strings.EqualFold(h, w.Host)
+		if newest == nil || rec.Seq > newest.Seq {
+			newest, w.Token = rec, tx.TxID().String()
 		}
 	}
+	if newest == nil {
+		w.Notes = append(w.Notes, "the engine answered no record of the site")
+		return
+	}
+	w.Owner, w.Bucket, w.Hosts, w.Seq = hex.EncodeToString(newest.Owner), newest.Bucket, newest.Hosts, newest.Seq
+	w.Named = slices.Contains(newest.Hosts, w.Host)
 	for _, o := range ask(map[string]string{"kind": "terms", "site": w.Site}) {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
 		if err != nil {
 			continue
 		}
-		if t, _, err := siterec.ReadTerms(tx); err == nil && hex.EncodeToString(t.Owner) == w.Owner {
+		if t, _, err := siterec.ReadTerms(tx); err == nil && hex.EncodeToString(t.Site[:]) == w.Site && hex.EncodeToString(t.Owner) == w.Owner {
 			w.Races = append(w.Races, WhoisRace{Terms: tx.TxID().String(), Hosting: fmt.Sprintf("%s.%d", tx.TxID(), t.Vout), Satoshis: t.Satoshis, K: t.K, Term: t.Term})
 		}
 	}

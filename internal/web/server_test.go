@@ -55,7 +55,7 @@ func testServer(t *testing.T, denyLines string) (*Server, *memStore, string) {
 		"b1/404.html":         []byte("gone"),
 		"b1/a b/é.txt":        []byte("odd"),
 		"b2/index.html":       []byte("private"),
-	}, roots: map[string]string{"b1/css/site.css": "aa11"}}
+	}, roots: map[string]string{"b1/css/site.css": "abababababababababababababababababababababababababababababababab", "b1/index.html": "not a root"}}
 	cfg := &Config{Listen: ":0", Store: StoreConfig{Endpoint: "http://x", AccessKey: "k", Secret: "s"}, Sites: []Site{
 		{ID: "site_one", Hosts: []string{"One.Example"}, Bucket: "b1", Error: "404.html", Public: true, Headers: []HeaderRule{
 			{Prefix: "/css/", Set: map[string]string{"Cache-Control": "max-age=3600"}},
@@ -142,7 +142,7 @@ func TestServe(t *testing.T) {
 
 func TestDeny(t *testing.T) {
 	home := sha256.Sum256([]byte("home"))
-	s, st, path := testServer(t, "# refused here\nroot:AA11\nsha256:"+hex.EncodeToString(home[:])+"\n")
+	s, st, path := testServer(t, "# refused here\nroot:ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB\nsha256:"+hex.EncodeToString(home[:])+"\n")
 	for target, want := range map[string]int{"/css/site.css": 451, "/": 451, "/about/": 200} {
 		if w := get(s, "GET", "one.example", target); w.Code != want || (want == 451 && strings.Contains(w.Body.String(), "home")) {
 			t.Errorf("%s: %d, want %d", target, w.Code, want)
@@ -347,12 +347,17 @@ func (busyStore) Read(context.Context, string, string, bool, http.Header) (*Answ
 func TestNodeHeaders(t *testing.T) {
 	s, _, _ := testServer(t, "")
 	w := get(s, "GET", "one.example", "/css/site.css")
-	if w.Code != 200 || w.Header().Get("Bweb-Site") != "site_one" || w.Header().Get("Bweb-Root") != "aa11" {
+	if w.Code != 200 || w.Header().Get("Bweb-Site") != "site_one" || w.Header().Get("Bweb-Root") != "abababababababababababababababababababababababababababababababab" {
 		t.Fatalf("an object: %d site %q root %q", w.Code, w.Header().Get("Bweb-Site"), w.Header().Get("Bweb-Root"))
 	}
 	w = get(s, "GET", "one.example", "/a%20b/%C3%A9.txt")
 	if w.Header().Get("Bweb-Site") != "site_one" || w.Header().Get("Bweb-Root") != "" {
 		t.Fatalf("a rule set the node's headers: site %q root %q", w.Header().Get("Bweb-Site"), w.Header().Get("Bweb-Root"))
+	}
+	// A root that is not one (a store's metadata is its uploader's) is not
+	// passed on.
+	if w := get(s, "GET", "one.example", "/"); w.Header().Get("Bweb-Root") != "" {
+		t.Fatalf("a malformed root was passed on: %q", w.Header().Get("Bweb-Root"))
 	}
 	if w := get(s, "GET", "one.example", "/nope"); w.Code != 404 || w.Header().Get("Bweb-Root") != "" || w.Header().Get("Bweb-Site") != "site_one" {
 		t.Fatalf("the error document: %d root %q", w.Code, w.Header().Get("Bweb-Root"))

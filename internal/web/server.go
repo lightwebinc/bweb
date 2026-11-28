@@ -270,7 +270,7 @@ func (s *Server) send(w http.ResponseWriter, site *Site, p string, a *Answer, st
 	}
 	// The object's closure root, as the store proved it: what a deny entry
 	// root: names. Not for the error document, which is not what was asked.
-	if a.Root != "" && status != http.StatusNotFound {
+	if hexRoot(a.Root) && status != http.StatusNotFound {
 		h.Set("Bweb-Root", a.Root)
 	}
 	if head || status == http.StatusNotModified {
@@ -381,4 +381,19 @@ func hostOf(h string) string {
 		h = host
 	}
 	return strings.ToLower(strings.TrimSuffix(h, "."))
+}
+
+// hexRoot reports a closure root as a store names it: 64 lower-case hex
+// digits. Anything else (an S3 endpoint's metadata is the uploader's to set)
+// is not passed on.
+func hexRoot(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
