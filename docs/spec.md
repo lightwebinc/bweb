@@ -278,8 +278,9 @@ challenged cannot hold a race past its deadline in one run.
 
 The challenger publishes an outcome record (section 5) for each challenge.
 Its `token` is the bucket token an engine answered when the challenge ran.
-A publisher's client skips, for one race, a server that failed its
-challenge in the site's race before.
+A publisher's client skips, for one race, a server that failed in the
+site's race before: its challenge, or an audit during that race's term
+(below).
 
 One address, one server: a host whose advertised URL is dialed at an
 address and port that a host ranked before it is dialed at is not
@@ -339,6 +340,18 @@ Every part of a payee's derivation is public or its own, so a host that
 missed its remittance still finds its output from the spend of the hosting
 output alone: it derives its key for each rank from 1 to `K` and looks for
 it in the spending transaction.
+
+**Audits during the term.** A race pays a server once, when it first
+passes; `term` is how long it is then expected to go on serving the site at
+the address it advertises, counted from the settlement. While the term
+runs, a publisher's client audits each server the race paid: the race's
+own challenge (its `checkC` reads and first-byte bound) at the address the
+server advertises then, its outcome record published as a race's are. A
+server that no longer advertises the site fails unread, as does one that
+advertises an address a server paid at a better rank is dialed at. An
+audit the publisher's own store could not judge records nothing. A failed
+audit costs the server its place in the site's next race; what it was paid
+stays paid.
 
 **Reclaim.** A hosting output not spent by a settlement may be spent back
 by its owner once `deadline` blocks have passed since it mined. Nothing on
