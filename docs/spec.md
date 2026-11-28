@@ -322,12 +322,18 @@ site's owner, and is mined under the host's own headers; the prefix and the
 suffix are the race's and the rank's, the rank 1 to `K`; the settlement
 spends the race's hosting output, is mined under the host's own headers,
 and its output `outputIndex` pays the key BRC-29 derives for the host with
-them. The host answers `200` once the payment is in its wallet (again `200`
-for the same payment), `202` for a settlement it cannot check against its
-headers yet (no proof, or a block past its tip), `400` for anything that
-does not follow, `413` past 256 KiB, `429` past 120 a minute, and `503` when
-what checks it (its headers, its engine) did not answer. The client sends
-again what was held or not answered, at its next run, twelve times at most.
+them. A host takes a payment into its wallet once, ever: a remittance is
+public data and stays valid after the host spends what it paid, so the host
+keeps the outpoints it has taken and, for one it took before it kept them,
+asks the chain whether it is spent. It answers `200` once the payment is in
+its wallet (again `200` for one taken before), `202` for a transaction it
+cannot check against its headers yet (no proof, or a block past its tip),
+`400` for anything that does not follow, `405` for anything but a `POST`,
+`413` past 256 KiB, `429` past 60 a minute from one address (counted once a
+remittance's own parts agree), and `503` when what checks it (its headers,
+its engine, its chain view) did not answer. The client sends again what was
+held or not answered each time it runs for the race or its site, twelve
+times at most.
 
 Every part of a payee's derivation is public or its own, so a host that
 missed its remittance still finds its output from the spend of the hosting

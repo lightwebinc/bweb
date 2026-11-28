@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/lightwebinc/bcommon/chaintoken"
 	"github.com/lightwebinc/bcommon/funding"
 	"github.com/lightwebinc/bcommon/guard"
+	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bstore/storerec"
 
 	"github.com/lightwebinc/bweb/challenge"
@@ -60,39 +62,21 @@ const MaxRemittance = 256 << 10
 // maxRemitBEEF bounds each transaction of a remittance.
 const maxRemitBEEF = 128 << 10
 
-// remitsPerMinute bounds the remittances a node checks, from everyone: a
-// race sends a node one, so a few a minute is more than its races send.
-const remitsPerMinute = 120
+// remitsPerMinute bounds the remittances a node checks from one address,
+// counted once a remittance's own parts agree: a race sends a node one, so
+// a few a minute is more than its races send. Behind a front server every
+// remittance comes from the front's address.
+const remitsPerMinute = 60
 
-// remitError is a remittance not taken now: Code 202 when its settlement
-// cannot be checked against this node's headers yet, 503 when what checks
-// it did not answer. Any other error refuses it.
+// remitError is a remittance not taken now: Code 202 when this node cannot
+// check it against its headers yet, 503 when what checks it did not
+// answer. Any other error refuses it.
 type remitError struct {
 	Code int
 	Msg  string
 }
 
 func (e *remitError) Error() string { return e.Msg }
-
-// limiter bounds events a minute.
-type limiter struct {
-	mu    sync.Mutex
-	start time.Time
-	n     int
-}
-
-func (l *limiter) take(now time.Time, per int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if now.Sub(l.start) >= time.Minute || now.Before(l.start) {
-		l.start, l.n = now, 0
-	}
-	if l.n >= per {
-		return false
-	}
-	l.n++
-	return true
-}
 
 // Routes answers the host's own routes on the node's server
 // (web.Server.Host): the settle route.
@@ -107,9 +91,10 @@ func (a *Advertiser) Routes() http.Handler {
 }
 
 // settleRoute is web.SettlePath: 200 once the payment is in the wallet
-// (200 again for the same payment), 202 for a settlement this node cannot
-// check yet, 400 for a remittance that does not follow from its race, 429
-// past the node's bound, 503 when what checks it did not answer.
+// (200 again for the same payment), 202 for one this node cannot check
+// yet, 400 for a remittance that does not follow from its race, 405 for
+// anything but a POST, 413 past MaxRemittance, 429 past the bound of one
+// address, 503 when what checks it did not answer.
 func (a *Advertiser) settleRoute(w http.ResponseWriter, r *http.Request) {
 	reply := func(code int, v map[string]any, retry string) {
 		w.Header().Set("Content-Type", "application/json")
@@ -125,11 +110,6 @@ func (a *Advertiser) settleRoute(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusMethodNotAllowed, map[string]any{"error": "POST a remittance"}, "")
 		return
 	}
-	if !a.remits.take(a.Now(), remitsPerMinute) {
-		a.Metrics.Remit("limited")
-		reply(http.StatusTooManyRequests, map[string]any{"error": "too many remittances; try again later"}, "60")
-		return
-	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, MaxRemittance+1))
 	if err != nil || len(raw) > MaxRemittance {
 		a.Metrics.Remit("refused")
@@ -142,7 +122,24 @@ func (a *Advertiser) settleRoute(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusBadRequest, map[string]any{"error": "the body is not a remittance"}, "")
 		return
 	}
-	p, err := a.TakeRemittance(r.Context(), &rm)
+	c, err := a.precheck(&rm)
+	if err != nil {
+		a.Metrics.Remit("refused")
+		reply(http.StatusBadRequest, map[string]any{"error": err.Error()}, "")
+		return
+	}
+	// Counted once its parts agree, so a request that is not one costs
+	// nobody else a place.
+	addr, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		addr = r.RemoteAddr
+	}
+	if !a.remits.Take(addr) {
+		a.Metrics.Remit("limited")
+		reply(http.StatusTooManyRequests, map[string]any{"error": "too many remittances from this address; try again later"}, "60")
+		return
+	}
+	p, err := a.take(r.Context(), c)
 	var re *remitError
 	switch {
 	case err == nil:
@@ -160,6 +157,17 @@ func (a *Advertiser) settleRoute(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// remitted is a remittance whose own parts agree: what it says follows from
+// the terms it carries. Nothing has been asked of this node's keys,
+// headers, engine or chain yet.
+type remitted struct {
+	rm                *Remittance
+	site, race, owner string
+	prefix, suffix    string
+	terms             *siterec.Terms
+	termsTx, settleTx *transaction.Transaction
+}
+
 // TakeRemittance checks a remittance and takes its payment into the
 // wallet. It is taken only when everything it says follows from the race
 // it names: the terms transaction is the race, names the site, is signed by
@@ -167,108 +175,234 @@ func (a *Advertiser) settleRoute(w http.ResponseWriter, r *http.Request) {
 // headers; the prefix is base64 of the race's commitment and the suffix
 // base64 of the rank, 1 to the race's K; the settlement spends the race's
 // hosting output, the named output pays the key BRC-29 derives for this
-// node with them, and it is mined under this node's headers. A payment
-// taken is noted for the next pass, which records it and finishes the
-// race; the same payment sent again is taken again and counted once.
+// node with them, and it is mined under this node's headers. A payment is
+// taken into the wallet once, ever: one sent again is answered as taken,
+// and is not put back after the node has spent it. A payment taken is
+// noted for the next pass, which records it and finishes the race.
 func (a *Advertiser) TakeRemittance(ctx context.Context, rm *Remittance) (*Payout, error) {
-	bad := func(format string, args ...any) (*Payout, error) { return nil, fmt.Errorf(format, args...) }
+	c, err := a.precheck(rm)
+	if err != nil {
+		return nil, err
+	}
+	return a.take(ctx, c)
+}
+
+// precheck holds a remittance's parts to one another and to the terms it
+// carries: parsing alone, no key, header, engine or chain asked.
+func (a *Advertiser) precheck(rm *Remittance) (*remitted, error) {
 	site, race := strings.ToLower(rm.Site), strings.ToLower(rm.Race)
 	if !isHex32(site) || !isHex32(race) {
-		return bad("site and race are 64 hex digits each")
+		return nil, errors.New("site and race are 64 hex digits each")
 	}
 	ttx, err := remitTx(rm.Terms)
 	if err != nil {
-		return bad("terms: %v", err)
+		return nil, fmt.Errorf("terms: %w", err)
 	}
 	if ttx.TxID().String() != race {
-		return bad("the terms transaction is not race %s", race)
+		return nil, fmt.Errorf("the terms transaction is not race %s", race)
 	}
 	t, at, err := siterec.ReadTerms(ttx)
 	if err != nil {
-		return bad("the terms transaction holds no terms: %v", err)
+		return nil, fmt.Errorf("the terms transaction holds no terms: %w", err)
 	}
 	if hex.EncodeToString(t.Site[:]) != site {
-		return bad("the terms are another site's")
+		return nil, errors.New("the terms are another site's")
 	}
 	owner := hex.EncodeToString(t.Owner)
 	if strings.ToLower(rm.SenderIdentityKey) != owner {
-		return bad("the sender is not the terms' owner")
+		return nil, errors.New("the sender is not the terms' owner")
 	}
 	if rm.Rank < 1 || uint64(rm.Rank) > t.K {
-		return bad("the rank is not 1 to the race's K = %d", t.K)
+		return nil, fmt.Errorf("the rank is not 1 to the race's K = %d", t.K)
 	}
-	c := siterec.TermsCommitment([32]byte(*ttx.TxID()), at)
-	prefix, suffix := storerec.DerivationPrefix(c), storerec.DerivationSuffix(rm.Rank)
+	cm := siterec.TermsCommitment([32]byte(*ttx.TxID()), at)
+	prefix, suffix := storerec.DerivationPrefix(cm), storerec.DerivationSuffix(rm.Rank)
 	if rm.DerivationPrefix != prefix {
-		return bad("the derivation prefix is not base64 of the race's commitment")
+		return nil, errors.New("the derivation prefix is not base64 of the race's commitment")
 	}
 	if rm.DerivationSuffix != suffix {
-		return bad("the derivation suffix is not base64 of the rank")
+		return nil, errors.New("the derivation suffix is not base64 of the rank")
 	}
 	stx, err := remitTx(rm.Transaction)
 	if err != nil {
-		return bad("transaction: %v", err)
+		return nil, fmt.Errorf("transaction: %w", err)
 	}
 	if !spends(stx, race, t.Vout) {
-		return bad("the transaction does not spend the race's hosting output")
+		return nil, errors.New("the transaction does not spend the race's hosting output")
 	}
 	if int(rm.OutputIndex) >= len(stx.Outputs) || stx.Outputs[rm.OutputIndex] == nil || stx.Outputs[rm.OutputIndex].LockingScript == nil {
-		return bad("the transaction has no output %d", rm.OutputIndex)
+		return nil, fmt.Errorf("the transaction has no output %d", rm.OutputIndex)
 	}
+	return &remitted{rm: rm, site: site, race: race, owner: owner, prefix: prefix, suffix: suffix, terms: t, termsTx: ttx, settleTx: stx}, nil
+}
+
+// take finishes a precheck: this node's key, its headers, the site's owner
+// at its engine, and the ledger and the chain for a payment taken before.
+func (a *Advertiser) take(ctx context.Context, c *remitted) (*Payout, error) {
+	rm, stx := c.rm, c.settleTx
 	// The key: what BRC-29 derives for this node from the sender, the
 	// prefix and the suffix.
 	signer := a.h.Wallet.Signer()
 	d := &bwallet.Derivation{SecurityLevel: int(bwallet.PaymentProtocol.SecurityLevel), Protocol: bwallet.PaymentProtocol.Protocol,
-		KeyID: bwallet.PaymentKeyID(prefix, suffix), CounterpartyHex: owner, OwnerHex: signer.IdentityHex()}
+		KeyID: bwallet.PaymentKeyID(c.prefix, c.suffix), CounterpartyHex: c.owner, OwnerHex: signer.IdentityHex()}
 	want, err := signer.DerivedScript(ctx, d)
 	if err != nil {
 		return nil, &remitError{http.StatusServiceUnavailable, "deriving this node's key: " + err.Error()}
 	}
 	out := stx.Outputs[rm.OutputIndex]
 	if out.LockingScript.String() != want.String() {
-		return bad("output %d does not pay the key BRC-29 derives for this node", rm.OutputIndex)
+		return nil, fmt.Errorf("output %d does not pay the key BRC-29 derives for this node", rm.OutputIndex)
 	}
-	// The proofs, against this node's own headers.
+	// The proofs, against this node's own headers. A block this node has
+	// no header for yet is not a bad proof: it is checked again later.
 	hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if ok, err := chaintoken.MinedCheck(hctx, ttx, a.h.View.Headers); err != nil {
-		return nil, &remitError{http.StatusServiceUnavailable, "this node's headers did not answer: " + err.Error()}
-	} else if !ok {
-		return bad("the terms transaction does not verify against this node's headers")
-	}
-	if stx.MerklePath == nil {
-		return nil, &remitError{http.StatusAccepted, "the settlement has no proof: send it again once it has mined"}
-	}
-	if ok, err := chaintoken.MinedCheck(hctx, stx, a.h.View.Headers); err != nil {
-		return nil, &remitError{http.StatusServiceUnavailable, "this node's headers did not answer: " + err.Error()}
-	} else if !ok {
-		// A block this node has no header for yet is not a bad proof.
-		if tip, terr := a.h.View.Headers.CurrentHeight(hctx); terr == nil && stx.MerklePath.BlockHeight > tip {
-			return nil, &remitError{http.StatusAccepted, "the settlement's block is past this node's headers: send it again shortly"}
+	for _, x := range []struct {
+		what string
+		tx   *transaction.Transaction
+	}{{"terms transaction", c.termsTx}, {"settlement", stx}} {
+		if x.tx.MerklePath == nil {
+			return nil, &remitError{http.StatusAccepted, "the " + x.what + " has no proof: send it again once it has mined"}
 		}
-		return bad("the settlement does not verify against this node's headers")
+		ok, err := chaintoken.MinedCheck(hctx, x.tx, a.h.View.Headers)
+		if err != nil {
+			return nil, &remitError{http.StatusServiceUnavailable, "this node's headers did not answer: " + err.Error()}
+		}
+		if !ok {
+			if tip, terr := a.h.View.Headers.CurrentHeight(hctx); terr == nil && x.tx.MerklePath.BlockHeight > tip {
+				return nil, &remitError{http.StatusAccepted, "the " + x.what + "'s block is past this node's headers: send it again shortly"}
+			}
+			return nil, fmt.Errorf("the %s does not verify against this node's headers", x.what)
+		}
 	}
 	// Terms are the site owner's or nobody's, as the watch takes them.
-	so := a.siteOwner(hctx, site)
+	so := a.siteOwner(hctx, c.site)
 	if so == nil {
 		return nil, &remitError{http.StatusServiceUnavailable, "the engine did not answer the site's owner"}
 	}
-	if !bytes.Equal(so, t.Owner) {
-		return bad("the terms are not the site owner's")
+	if !bytes.Equal(so, c.terms.Owner) {
+		return nil, errors.New("the terms are not the site owner's")
 	}
 	txid := stx.TxID().String()
+	p := &Payout{Site: c.site, Race: c.race, Txid: txid, Vout: rm.OutputIndex, Rank: rm.Rank, Satoshis: out.Satoshis, Height: stx.MerklePath.BlockHeight}
+	op := outpoint(txid, rm.OutputIndex)
+	// Once, ever: a remittance stays valid after the node spends what it
+	// paid, and anyone can send it again.
+	if had, err := a.taken.has(op); err != nil {
+		return nil, &remitError{http.StatusServiceUnavailable, "the ledger of payments taken: " + err.Error()}
+	} else if had {
+		return p, nil
+	}
+	// A payment taken before the ledger kept it, and spent since: the
+	// chain's word. A chain view with no spend source cannot say.
+	by, err := a.h.View.Chain.Spender(hctx, txid, rm.OutputIndex)
+	switch {
+	case err != nil && !errors.Is(err, nodeapi.ErrSpendUnknown):
+		return nil, &remitError{http.StatusServiceUnavailable, "the chain did not say whether the payment is spent: " + err.Error()}
+	case err == nil && by != "":
+		if err := a.taken.add(op); err != nil {
+			a.Logf("bweb: the ledger of payments taken: %v", err)
+		}
+		return p, nil
+	}
 	o := bwallet.Output{TxID: txid, Vout: rm.OutputIndex, Satoshis: out.Satoshis, LockingScript: want.String(), Raw: stx.Hex(), Derivation: d,
-		Height: stx.MerklePath.BlockHeight, Bump: funding.BumpHex(stx.MerklePath)}
-	// The wallet first (it holds an outpoint once), then the note.
+		Height: p.Height, Bump: funding.BumpHex(stx.MerklePath)}
+	// The wallet (it holds an outpoint once), the ledger, then the note: a
+	// stop before the ledger leaves a coin the next remittance finds in
+	// the wallet, and a stop before the note one the scan records.
 	if _, err := a.h.Wallet.Pool.Add(o); err != nil {
 		return nil, &remitError{http.StatusServiceUnavailable, "the wallet: " + err.Error()}
 	}
-	p := &Payout{Site: site, Race: race, Txid: txid, Vout: rm.OutputIndex, Rank: rm.Rank, Satoshis: out.Satoshis, Height: o.Height}
+	if err := a.taken.add(op); err != nil {
+		return nil, &remitError{http.StatusServiceUnavailable, "the ledger of payments taken: " + err.Error()}
+	}
 	if err := writeNote(a.data, p); err != nil {
 		return nil, &remitError{http.StatusServiceUnavailable, "noting the payment: " + err.Error()}
 	}
-	a.Logf("bweb: site %s: paid %d satoshis at rank %d by race %s (%s.%d), remitted", site, p.Satoshis, p.Rank, race, txid, p.Vout)
+	a.Logf("bweb: site %s: paid %d satoshis at rank %d by race %s (%s.%d), remitted", c.site, p.Satoshis, p.Rank, c.race, txid, p.Vout)
 	return p, nil
+}
+
+func outpoint(txid string, vout uint32) string { return fmt.Sprintf("%s.%d", txid, vout) }
+
+// ledger is the payments this node has taken into its wallet, by
+// outpoint, in remits/taken, one a line: whatever found them, a
+// remittance or the scan of a spend. A remittance is public data and stays
+// valid after the node spends what it paid, so a payment the ledger holds
+// is never taken again.
+type ledger struct {
+	mu   sync.Mutex
+	path string
+	seed []string        // the payments the state recorded when the node started
+	set  map[string]bool // nil until read
+}
+
+func newLedger(data string, payouts []Payout) *ledger {
+	l := &ledger{path: filepath.Join(remitsDir(data), "taken")}
+	for _, p := range payouts {
+		l.seed = append(l.seed, outpoint(p.Txid, p.Vout))
+	}
+	return l
+}
+
+func (l *ledger) load() error {
+	if l.set != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, op := range l.seed {
+		set[op] = true
+	}
+	raw, err := os.ReadFile(l.path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			set[line] = true
+		}
+	}
+	l.set = set
+	return nil
+}
+
+func (l *ledger) has(op string) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.load(); err != nil {
+		return false, err
+	}
+	return l.set[op], nil
+}
+
+// add keeps an outpoint, synced, before it is counted as kept.
+func (l *ledger) add(op string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.load(); err != nil {
+		return err
+	}
+	if l.set[op] {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.WriteString(op + "\n"); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	l.set[op] = true
+	return nil
 }
 
 // remitTx reads one transaction of a remittance: standard base64 of an
@@ -331,10 +465,20 @@ func writeNote(data string, p *Payout) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, fmt.Sprintf("%s.%d.json", p.Txid, p.Vout)))
+		err = os.Rename(f.Name(), filepath.Join(dir, outpoint(p.Txid, p.Vout)+".json"))
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
+		return err
+	}
+	// The rename is kept once its directory is.
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
 	}
 	return err
 }
@@ -352,7 +496,15 @@ func (a *Advertiser) takeRemitted() {
 	changed := false
 	for _, e := range ents {
 		name := e.Name()
-		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
+		if strings.HasPrefix(name, ".note-") {
+			// A note a stop left half written: its payment is in the
+			// wallet and the ledger, and the scan records it.
+			if info, err := e.Info(); err == nil && a.Now().Sub(info.ModTime()) > time.Minute {
+				_ = os.Remove(filepath.Join(dir, name))
+			}
+			continue
+		}
+		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, name))
@@ -448,6 +600,10 @@ func (r *Racer) remit(ctx context.Context, id string, rc *Race) {
 		}
 		if url == "" {
 			py.RemitRefused = "no address is recorded for the server"
+			if err := r.saveRaces(); err != nil {
+				r.Logf("race %s: state: %v", id, err)
+				return
+			}
 			continue
 		}
 		rm := base
@@ -466,6 +622,10 @@ func (r *Racer) remit(ctx context.Context, id string, rc *Race) {
 		if !py.Remitted && py.RemitRefused == "" && py.RemitTries >= maxRemitTries {
 			py.RemitRefused = fmt.Sprintf("no answer in %d tries (%s); the server finds its payment from the spend", py.RemitTries, py.RemitError)
 		}
+		if err := r.saveRaces(); err != nil {
+			r.Logf("race %s: state: %v", id, err)
+			return
+		}
 		switch {
 		case py.Remitted:
 			r.Logf("race %s: rank %d, server %s took its remittance", id, py.Rank, short(py.Host))
@@ -475,8 +635,15 @@ func (r *Racer) remit(ctx context.Context, id string, rc *Race) {
 			r.Logf("race %s: rank %d, server %s: remittance to be sent again (%s)", id, py.Rank, short(py.Host), py.RemitError)
 		}
 	}
-	if err := r.saveRaces(); err != nil {
-		r.Logf("race %s: state: %v", id, err)
+}
+
+// RemitPending sends again the remittances the site's settled races hold:
+// those held or not answered when they were sent.
+func (r *Racer) RemitPending(ctx context.Context, site string) {
+	for _, id := range r.Races() {
+		if rc := r.rf.Races[id]; rc.Site == site && rc.State == RaceSettled {
+			r.remit(ctx, id, rc)
+		}
 	}
 }
 

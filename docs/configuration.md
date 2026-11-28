@@ -381,7 +381,7 @@ bweb race reclaim -config bweb.json -race <race id>
 | Command | What it does |
 | --- | --- |
 | `race open` | prints the race's id, mints the hosting terms beside a hosting output of the bounty, waits for their block and hands them to the engines. One race a site at a time |
-| `race run` | asks every engine for the site's advertisements, ranks the servers by the block of each one's first advertisement (read from the chain, not from an engine), challenges them in rank order until `K` have passed (at most `3K + 8` servers a run), publishes an outcome record for each challenge, and, once `K` have passed, pays them by rank in one transaction and sends each one its remittance at its advertised address. With fewer, the race stays open and the command says so (and exits non-zero): run it again as servers arrive |
+| `race run` | asks every engine for the site's advertisements, ranks the servers by the block of each one's first advertisement (read from the chain, not from an engine), challenges them in rank order until `K` have passed (at most `3K + 8` servers a run), publishes an outcome record for each challenge, and, once `K` have passed, pays them by rank in one transaction and sends each one its remittance at its advertised address (one held or not answered is sent again by the next `race run` for the race or its site, twelve times at most). With fewer, the race stays open and the command says so (and exits non-zero): run it again as servers arrive |
 | `race run -close` | settles with the servers that have passed when at least `t` have; otherwise closes the race with nothing paid |
 | `race run -retry` | challenges again the servers that failed, in this race or the site's last. Without it a server that failed is not challenged again in the same race, and one that failed in the site's last race is skipped for this one |
 | `race run -outcomes=false` | publishes no outcome records (a race then needs no funding tree) |
@@ -426,11 +426,18 @@ bweb: site <id>: paid 12600 satoshis at rank 1 by race <race id> (<txid>.0), rem
 
 | Answer | When |
 | --- | --- |
-| `200` | the payment is in the wallet (again `200` for the same payment) |
-| `202` | the settlement cannot be checked against the node's headers yet: sent again later |
+| `200` | the payment is in the wallet (again `200` for one taken before) |
+| `202` | a transaction cannot be checked against the node's headers yet: sent again later |
 | `400` | something in it does not follow from the race |
-| `429` | past 120 remittances a minute, from everyone |
-| `503` | the node's headers or engine did not answer |
+| `405`, `413` | not a `POST`; a body past 256 KiB |
+| `429` | past 60 remittances a minute from one address, counted once a remittance's own parts agree. Behind a front server, every remittance comes from the front's address |
+| `503` | the node's headers, engine or chain view did not answer |
+
+A payment goes into the wallet once, ever. A remittance is public data and
+stays valid after the node spends what it paid, so the node keeps every
+outpoint it has taken, by remittance or by the scan below, in
+`remits/taken` under `host.data`, and asks the chain about one it took
+before it kept them. Back that file up with the wallet.
 
 A node that missed its remittance still finds its payment: each pass, it
 remembers the open races of the sites it advertises (the terms its engine

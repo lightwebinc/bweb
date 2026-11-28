@@ -280,6 +280,10 @@ func (a *Advertiser) collect(ctx context.Context, w *Watched) (bool, error) {
 	if _, err := a.h.Wallet.Pool.Add(*found); err != nil {
 		return false, fmt.Errorf("taking its payment %s.%d into the wallet: %w", by, found.Vout, err)
 	}
+	// Kept, so a remittance for it sent later is not taken again.
+	if err := a.taken.add(outpoint(by, found.Vout)); err != nil {
+		return false, fmt.Errorf("the ledger of payments taken: %w", err)
+	}
 	if a.paid(by, found.Vout) {
 		// A remittance took it first.
 		return true, nil

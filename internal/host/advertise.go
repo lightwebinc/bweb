@@ -155,8 +155,10 @@ type Advertiser struct {
 	// it too.
 	ownersMu sync.Mutex
 	owners   map[string][]byte
-	// remits bounds the remittances the settle route checks.
-	remits limiter
+	// remits bounds the remittances the settle route checks, by address;
+	// taken is the ledger of payments taken into the wallet.
+	remits *web.AddrLimit
+	taken  *ledger
 
 	// rechecked is the sites whose published advertisement this run has
 	// found listed by the engine (or not, and published again).
@@ -176,7 +178,8 @@ func NewAdvertiser(ctx context.Context, h *Host, cfg web.HostConfig, engine stri
 		return nil, err
 	}
 	a := &Advertiser{ops: newOps(ctx, h), cfg: cfg, data: cfg.Data, st: st, Served: served, Engine: engine,
-		Now: time.Now, Tick: 15 * time.Second, last: map[string]string{}}
+		Now: time.Now, Tick: 15 * time.Second, last: map[string]string{},
+		remits: web.NewAddrLimit(remitsPerMinute), taken: newLedger(cfg.Data, st.Payouts)}
 	return a, nil
 }
 

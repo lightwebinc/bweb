@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bsv-blockchain/go-sdk/transaction"
+
+	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/funding"
 	"github.com/lightwebinc/bstore/storerec"
 
@@ -270,21 +273,129 @@ func TestRemittanceRefused(t *testing.T) {
 	}
 }
 
-// The route checks a bounded number of remittances a minute, from
-// everyone.
-func TestRemitLimit(t *testing.T) {
-	var l limiter
-	now := time.Unix(1_800_000_000, 0)
-	for i := 0; i < remitsPerMinute; i++ {
-		if !l.take(now, remitsPerMinute) {
-			t.Fatalf("refused at %d", i)
+// settled is a race run to its settlement with two paid nodes whose
+// servers answer the settle route, and the remittance of rank 1.
+func settled(t *testing.T) (*rig, *racing, Race, Remittance, *node) {
+	t.Helper()
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	t.Cleanup(func() { x.h.Close() })
+	var la, lb logs
+	a := r.paidNode(&server{objs: x.st.objs}, &la, x.site)
+	b := r.paidNode(&server{objs: x.st.objs}, &lb, x.site)
+	for _, n := range []*node{a, b} {
+		n.advertise(t, x.site)
+	}
+	id, err := x.rc.Open(ctx, x.site, offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.rc.Run(ctx, id, RunOptions{}); err != nil {
+		t.Fatalf("run: %v (logs %v)", err, r.logs)
+	}
+	rc, _ := x.rc.Race(id)
+	base, err := x.rc.remittance(id, &rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	py := rc.Settlement.Payees[0]
+	rm := base
+	rm.Rank, rm.OutputIndex, rm.DerivationSuffix = py.Rank, py.Vout, storerec.DerivationSuffix(py.Rank)
+	n := map[string]*node{a.h.Identity(): a, b.h.Identity(): b}[py.Host]
+	return r, x, rc, rm, n
+}
+
+// A remittance is public data and stays valid: sent again after the node
+// spent its payment, it is answered as taken and the coin is not put back,
+// whether the ledger holds the payment or only the chain knows it spent.
+func TestRemitReplayAfterSpend(t *testing.T) {
+	r, _, rc, rm, n := settled(t)
+	ctx := context.Background()
+	n.a.Pass(ctx)
+	py := rc.Settlement.Payees[0]
+	var paid *bwallet.Output
+	for _, o := range n.h.Wallet.Pool.Outputs() {
+		if o.TxID == rc.Settlement.Tx.Txid && o.Vout == py.Vout {
+			o := o
+			paid = &o
 		}
 	}
-	if l.take(now.Add(59*time.Second), remitsPerMinute) {
-		t.Fatal("one past the bound was taken")
+	if paid == nil {
+		t.Fatal("the wallet does not hold the payment")
 	}
-	if !l.take(now.Add(time.Minute), remitsPerMinute) {
-		t.Fatal("the next minute was refused")
+	// The node spends it, as a mint would: out of the pool, mined.
+	ptx, err := transaction.NewTransactionFromHex(paid.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := transaction.NewTransaction()
+	tx.AddInputFromTx(ptx, paid.Vout, n.h.Wallet.Signer().DerivedUnlocker(paid.Derivation))
+	lock, _ := n.h.Wallet.Signer().FundScript()
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: paid.Satoshis - 200, LockingScript: lock})
+	if err := tx.Sign(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.chain.Send(tx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.chain.Generate(1, "mfWxJ45yp2SFn7UciZyNpvDKrzbhyfKrY8"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := n.h.Wallet.Pool.Remove(*paid); err != nil || !ok {
+		t.Fatalf("remove: %t %v", ok, err)
+	}
+	holds := func() bool {
+		for _, o := range n.h.Wallet.Pool.Outputs() {
+			if o.TxID == paid.TxID && o.Vout == paid.Vout {
+				return true
+			}
+		}
+		return false
+	}
+	client := challenge.NewClient(true)
+	code, msg, err := postRemittance(ctx, client, py.URL, &rm)
+	if err != nil || code != http.StatusOK || holds() {
+		t.Fatalf("sent again with the ledger: %d %q %v, the wallet holds it again: %t", code, msg, err, holds())
+	}
+	// No ledger: a payment taken before it kept them. The chain says the
+	// payment is spent.
+	if err := os.Remove(n.a.taken.path); err != nil {
+		t.Fatal(err)
+	}
+	n.a.taken = newLedger(n.cfg.Data, nil)
+	code, msg, err = postRemittance(ctx, client, py.URL, &rm)
+	if err != nil || code != http.StatusOK || holds() {
+		t.Fatalf("sent again with no ledger: %d %q %v, the wallet holds it again: %t", code, msg, err, holds())
+	}
+	if had, _ := n.a.taken.has(outpoint(paid.TxID, paid.Vout)); !had {
+		t.Fatal("the chain's word was not kept in the ledger")
+	}
+}
+
+// The route checks a bounded number of remittances a minute from one
+// address, counted once a remittance's parts agree: requests that are not
+// remittances cost a real one nothing.
+func TestRemitLimit(t *testing.T) {
+	_, _, rc, rm, _ := settled(t)
+	ctx := context.Background()
+	url := rc.Settlement.Payees[0].URL
+	for i := 0; i < 2*remitsPerMinute; i++ {
+		res, err := http.Post(url+web.SettlePath, "application/json", strings.NewReader(`{"site":"x"}`))
+		if err != nil || res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("not a remittance: %v %v", res, err)
+		}
+		res.Body.Close()
+	}
+	client := challenge.NewClient(true)
+	// The race's own remittance took one place.
+	for i := 1; i < remitsPerMinute; i++ {
+		if code, msg, err := postRemittance(ctx, client, url, &rm); err != nil || code != http.StatusOK {
+			t.Fatalf("remittance %d: %d %q %v", i, code, msg, err)
+		}
+	}
+	if code, _, err := postRemittance(ctx, client, url, &rm); err != nil || code != http.StatusTooManyRequests {
+		t.Fatalf("one past the bound: %d %v", code, err)
 	}
 }
 

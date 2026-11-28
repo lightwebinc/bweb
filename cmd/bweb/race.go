@@ -125,6 +125,11 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return err
 	case "run":
+		if *site != "" {
+			// The site's settled races first: a remittance held or not
+			// answered is sent again.
+			r.RemitPending(ctx, *site)
+		}
 		id, err := one()
 		if err != nil {
 			return err
