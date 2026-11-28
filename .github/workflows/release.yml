@@ -12,7 +12,7 @@ jobs:
   # bweb ships one command somebody installs. Four platforms, each tarball
   # holding the static binary beside the licenses.
   build:
-    runs-on: [self-hosted, lax]
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
@@ -64,7 +64,7 @@ jobs:
 
   release:
     needs: build
-    runs-on: [self-hosted, lax]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
