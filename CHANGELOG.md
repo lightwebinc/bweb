@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.10.1 - 2026-11-28
+
 ### Fixed
 
 - An audit round stopped at the first server whose challenge the
