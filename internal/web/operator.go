@@ -108,7 +108,7 @@ type Operator struct {
 	Desk    *abuse.Desk
 	Contact string
 	Policy  string
-	limit   *perAddr
+	limit   *AddrLimit
 	proxies []netip.Prefix
 }
 
@@ -130,7 +130,7 @@ func NewOperator(c *OperatorConfig, denyFile string) (*Operator, error) {
 		return nil, err
 	}
 	return &Operator{Desk: &abuse.Desk{Dir: c.Dir, DenyFile: denyFile, Key: key, Recognized: rec, Policy: c.Policy, MaxQueue: c.MaxQueue},
-		Contact: c.Contact, Policy: c.Policy, limit: &perAddr{per: c.PerMinute, seen: map[string]*window{}}, proxies: proxies}, nil
+		Contact: c.Contact, Policy: c.Policy, limit: NewAddrLimit(c.PerMinute), proxies: proxies}, nil
 }
 
 // route answers the operator paths; false for any other path.
@@ -148,7 +148,7 @@ func (o *Operator) route(w http.ResponseWriter, r *http.Request) bool {
 			http.Error(w, "POST a report", http.StatusMethodNotAllowed)
 			return true
 		}
-		if !o.limit.take(o.clientAddr(r)) {
+		if !o.limit.Take(o.clientAddr(r)) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "too many reports from this address", http.StatusTooManyRequests)
 			return true
@@ -215,8 +215,8 @@ func (o *Operator) trusted(addr string) bool {
 	return false
 }
 
-// perAddr bounds reports per remote address per minute.
-type perAddr struct {
+// AddrLimit bounds requests per remote address per minute.
+type AddrLimit struct {
 	mu   sync.Mutex
 	per  int
 	seen map[string]*window
@@ -227,7 +227,12 @@ type window struct {
 	n     int
 }
 
-func (p *perAddr) take(addr string) bool {
+// NewAddrLimit bounds requests to per a minute from each address.
+func NewAddrLimit(per int) *AddrLimit { return &AddrLimit{per: per, seen: map[string]*window{}} }
+
+// Take counts a request from addr, and reports whether it is within the
+// bound.
+func (p *AddrLimit) Take(addr string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()

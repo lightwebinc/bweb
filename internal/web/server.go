@@ -17,6 +17,11 @@ import (
 // HealthPath answers 200 on any host name.
 const HealthPath = "/.well-known/bweb/health"
 
+// SettlePath takes a publisher's remittance for a race's settlement
+// (POST, docs/spec.md section 7), on any host name, when the node
+// advertises.
+const SettlePath = "/.well-known/bweb/settle"
+
 // maxPath bounds a request path: an S3 key is at most 1,024 bytes.
 const maxPath = 1100
 
@@ -34,6 +39,9 @@ type Server struct {
 	Policy string
 	// Operator, when set, answers the operator and report routes.
 	Operator *Operator
+	// Host, when set, answers the host's own routes (SettlePath): the
+	// node advertises, and is paid by races.
+	Host     http.Handler
 	failures oncePerSecond
 	// Metrics, when set, counts every answer.
 	Metrics *Metrics
@@ -129,6 +137,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 		return "none"
 	}
 	if s.Operator != nil && s.Operator.route(w, r) {
+		return "none"
+	}
+	if s.Host != nil && r.URL.Path == SettlePath {
+		s.Host.ServeHTTP(w, r)
 		return "none"
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

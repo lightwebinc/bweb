@@ -38,6 +38,7 @@ type Metrics struct {
 	sitesServed prometheus.Gauge
 
 	ads           *prometheus.CounterVec // event
+	remits        *prometheus.CounterVec // result
 	walletSats    prometheus.Gauge
 	walletOutputs prometheus.Gauge
 }
@@ -76,10 +77,11 @@ func NewMetrics(version string) *Metrics {
 	m.recordPolls = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bweb_record_polls_total", Help: "Reads of a site's record from the engine, by result: served, no_token, no_bucket (the node's store could not take the record's bucket), error."}, []string{"result"})
 	m.sitesServed = prometheus.NewGauge(prometheus.GaugeOpts{Name: "bweb_record_sites_served", Help: "Record sites served now."})
 	m.ads = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bweb_advertisements_total", Help: "Advertisement events: minted, mined, published, dropped."}, []string{"event"})
+	m.remits = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bweb_remittances_total", Help: "Remittances at the settle route, by result: taken, held (sent before the node can check its block), refused, busy (what checks it did not answer), limited."}, []string{"result"})
 	m.walletSats = prometheus.NewGauge(prometheus.GaugeOpts{Name: "bweb_wallet_satoshis", Help: "The host wallet's coin."})
 	m.walletOutputs = prometheus.NewGauge(prometheus.GaugeOpts{Name: "bweb_wallet_outputs", Help: "The host wallet's outputs."})
 	for _, c := range []prometheus.Collector{m.requests, m.duration, m.firstByte, m.bytes, m.inFlight, m.storeReads, m.storeSeconds,
-		m.slotWait, m.slotsBound, m.slotsInUse, m.recordPolls, m.sitesServed, m.ads, m.walletSats, m.walletOutputs} {
+		m.slotWait, m.slotsBound, m.slotsInUse, m.recordPolls, m.sitesServed, m.ads, m.remits, m.walletSats, m.walletOutputs} {
 		f(c)
 	}
 	for _, r := range []string{"ok", "not_found", "busy", "slow_down", "canceled", "error"} {
@@ -87,6 +89,9 @@ func NewMetrics(version string) *Metrics {
 	}
 	for _, e := range []string{"minted", "mined", "published", "dropped"} {
 		m.ads.WithLabelValues(e)
+	}
+	for _, r := range []string{"taken", "held", "refused", "busy", "limited"} {
+		m.remits.WithLabelValues(r)
 	}
 	return m
 }
@@ -149,6 +154,13 @@ func (m *Metrics) served(n int) {
 func (m *Metrics) Ad(event string) {
 	if m != nil {
 		m.ads.WithLabelValues(event).Inc()
+	}
+}
+
+// Remit counts a remittance at the settle route, by result.
+func (m *Metrics) Remit(result string) {
+	if m != nil {
+		m.remits.WithLabelValues(result).Inc()
 	}
 }
 
