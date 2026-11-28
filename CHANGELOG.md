@@ -5,6 +5,22 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- `bweb whois URL`: what is known of a URL a node serves. From the node,
+  the site, the object's content hash and its closure root; with `-engine`,
+  the site's owner, bucket and token, whether its record names the URL's
+  host, the races open for it and the servers advertising it; and the deny
+  entries that would refuse it, narrowest first.
+- `Bweb-Root`: an object's answer names its closure root, when the store
+  proved one.
+
+### Fixed
+
+- A site's header rules could set `Bweb-Site`, and so make its pages name
+  another site to whoever reported them. A rule never sets a `Bweb-` header
+  now.
+
 ## 0.10.1 - 2026-11-28
 
 ### Fixed

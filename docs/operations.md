@@ -205,6 +205,8 @@ contact at `/.well-known/bweb/operator`. A reporter you recognize (its key in
 
 ```bash
 bweb abuse keygen -out /etc/bweb/operator.key       # once: the key that signs your decisions
+bweb whois -engine http://127.0.0.1:8280 https://www.example.com/page.html
+                                                    # what a reported URL is: site, owner, hash, root, deny entries
 bweb abuse queue -config /etc/bweb/bweb.json        # what waits
 bweb abuse act -config /etc/bweb/bweb.json -report ID -note "checked, phishing kit"
 bweb abuse act -config /etc/bweb/bweb.json -report ID -decline -note "not ours to judge"
