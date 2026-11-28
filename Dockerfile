@@ -4,6 +4,10 @@
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 WORKDIR /src
 ENV GOWORK=off
+# git, so a module tag the public proxy cannot fetch yet (a release of our
+# own minutes old) is fetched from its repository instead; go.sum still
+# checks every module's hash.
+RUN apk add --no-cache git
 COPY . .
 ARG VERSION=dev
 ARG TARGETOS=linux
