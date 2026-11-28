@@ -143,6 +143,11 @@ type Race struct {
 	Reclaim    *Tx         `json:"reclaim,omitempty"`
 	State      string      `json:"state"`
 	Note       string      `json:"note,omitempty"`
+	// Settled is when the publisher saw the settlement mined, Unix
+	// seconds: the paid servers' term runs from it. Audits are the
+	// challenges of the paid servers during it (audit.go).
+	Settled int64   `json:"settled,omitempty"`
+	Audits  []Audit `json:"audits,omitempty"`
 }
 
 // The outputs of a terms transaction.
@@ -682,9 +687,10 @@ func (r *Racer) ranked(rc *Race, live map[string]bool) ([]*Cand, []storerec.Cand
 	return out, sc, nil
 }
 
-// failedLast reports a host that failed its challenge in the site's last
-// race before this one: a publisher's client skips such a server for a
-// term (docs/spec.md section 7).
+// failedLast reports a host that failed in the site's last race before
+// this one: its challenge, or its audits during that race's term (the
+// latest failed, or at least half did). A publisher's client skips such a
+// server for a term (docs/spec.md section 7).
 func (r *Racer) failedLast(id string, rc *Race, host string) bool {
 	var last *Race
 	for _, oid := range r.Races() {
@@ -696,6 +702,9 @@ func (r *Racer) failedLast(id string, rc *Race, host string) bool {
 	}
 	if last == nil {
 		return false
+	}
+	if auditFailed(last, host) {
+		return true
 	}
 	for _, c := range last.Cands {
 		if c.Host == host {
@@ -832,7 +841,7 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 			continue
 		}
 		if c.Status == "" && !o.Retry && r.failedLast(id, rc, c.Host) {
-			c.Why = "failed its challenge in the site's last race: skipped for this one (-retry challenges it)"
+			c.Why = "failed in the site's last race, its challenge or an audit during the term: skipped for this one (-retry challenges it)"
 			r.Logf("race %s: server %s %s", id, short(c.Host), c.Why)
 			continue
 		}
@@ -1012,6 +1021,11 @@ func (r *Racer) bucketToken(ctx context.Context, rc *Race) ([32]byte, error) {
 // may publish, and waits for its block.
 func (r *Racer) ensureTree(ctx context.Context, id string, rc *Race) error {
 	w := r.h.Wallet
+	if rc.Tree != nil && rc.Tree.BumpHex != "" && rc.TreeUsed >= rc.TreeOutputs {
+		// Used up (by audits during the term): every output is spent by an
+		// outcome already published, and a new tree takes its place.
+		rc.Tree, rc.TreeOutputs, rc.TreeUsed = nil, 0, 0
+	}
 	if rc.Tree == nil {
 		lock, err := carrier.FundingLock(ctx, w, w.Originator, outcomeParams)
 		if err != nil {
@@ -1021,7 +1035,11 @@ func (r *Racer) ensureTree(ctx context.Context, id string, rc *Race) error {
 		if err != nil {
 			return err
 		}
-		count := int(min(max(2*rc.K+2, 8), 64))                                                                         //nolint:gosec // bounded
+		count := int(min(max(2*rc.K+2, 8), 64)) //nolint:gosec // bounded
+		if rc.State == RaceSettled {
+			// For audits, which run as long as the term does.
+			count = 64
+		}
 		tx, coin, err := r.build(ctx, uint64(count), 40*count, func(fee mint.Input) (*transaction.Transaction, error) { //nolint:gosec // bounded
 			return mint.FundingTree(lock, count, 1, fee, change, r.fees)
 		})
@@ -1071,60 +1089,76 @@ func (r *Racer) publishOutcome(ctx context.Context, id string, rc *Race, c *Cand
 	if c.Samples == 0 {
 		return nil
 	}
-	if rc.Tree == nil || rc.Tree.BumpHex == "" || rc.TreeUsed >= rc.TreeOutputs {
-		return errors.New("the race's outcome funding tree is used up")
+	txid, taken, err := r.outcome(ctx, id, rc, c.Ad, c.Samples, c.Passed, c.Status == CandPassed, c.At, token, func(txid string) { c.Outcome = txid })
+	c.OutcomeTaken = taken
+	if err := r.saveRaces(); err != nil {
+		return fmt.Errorf("state: %w", err)
 	}
-	sid, _ := hex.DecodeString(rc.Site)
-	adTxid, adVout, err := parseAd(c.Ad)
 	if err != nil {
 		return err
+	}
+	r.Logf("race %s: outcome %s published at %d engine(s)", id, txid, len(taken))
+	return nil
+}
+
+// outcome mints an outcome record, an unmined carrier spending one output
+// of the race's tree, and hands it to the engines. minted is told the
+// carrier's id before it is sent, so the state names it.
+func (r *Racer) outcome(ctx context.Context, id string, rc *Race, ad string, samples, passed int, pass bool, at int64, token [32]byte, minted func(string)) (string, []string, error) {
+	if rc.Tree == nil || rc.Tree.BumpHex == "" || rc.TreeUsed >= rc.TreeOutputs {
+		// Used up, or not there yet: another, mined before it is used.
+		if err := r.ensureTree(ctx, id, rc); err != nil {
+			return "", nil, fmt.Errorf("the race's outcome funding tree: %w", err)
+		}
+	}
+	sid, _ := hex.DecodeString(rc.Site)
+	adTxid, adVout, err := parseAd(ad)
+	if err != nil {
+		return "", nil, err
 	}
 	auditor, err := hex.DecodeString(r.h.Identity())
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	rec := &siterec.Outcome{Site: [32]byte(sid), AdTxid: adTxid, AdVout: adVout, Token: token, Samples: uint64(c.Samples), Passed: uint64(c.Passed), //nolint:gosec // counts
-		Pass: c.Status == CandPassed, At: uint64(c.At), Auditor: auditor} //nolint:gosec // a clock after 1970
+	rec := &siterec.Outcome{Site: [32]byte(sid), AdTxid: adTxid, AdVout: adVout, Token: token, Samples: uint64(samples), Passed: uint64(passed), //nolint:gosec // counts
+		Pass: pass, At: uint64(at), Auditor: auditor} //nolint:gosec // a clock after 1970
 	raw, err := rec.Encode()
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	tree, err := funding.Rebuild(rc.Tree.RawHex, rc.Tree.BumpHex, "")
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	w := r.h.Wallet
 	vout := rc.TreeUsed
 	tx, err := carrier.Mint(ctx, w, w.Originator, outcomeParams, raw, tree, vout)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	// The output is used once the carrier exists, whoever takes it.
 	rc.TreeUsed++
-	c.Outcome = tx.TxID().String()
+	txid := tx.TxID().String()
+	minted(txid)
 	if err := r.saveRaces(); err != nil {
-		return fmt.Errorf("state: %w", err)
+		return txid, nil, fmt.Errorf("state: %w", err)
 	}
 	beef, err := tx.BEEF()
 	if err != nil {
-		return err
+		return txid, nil, err
 	}
-	var errs []string
+	var errs, taken []string
 	for _, e := range r.engines {
-		if err := r.submitRecord(ctx, e, rc.Site, "outcomes", c.Outcome, beef); err != nil {
+		if err := r.submitRecord(ctx, e, rc.Site, "outcomes", txid, beef); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", e, err))
 			continue
 		}
-		c.OutcomeTaken = append(c.OutcomeTaken, e)
+		taken = append(taken, e)
 	}
-	if err := r.saveRaces(); err != nil {
-		return fmt.Errorf("state: %w", err)
+	if len(taken) == 0 {
+		return txid, nil, fmt.Errorf("no engine took outcome %s:\n  %s", txid, strings.Join(errs, "\n  "))
 	}
-	if len(c.OutcomeTaken) == 0 {
-		return fmt.Errorf("no engine took outcome %s:\n  %s", c.Outcome, strings.Join(errs, "\n  "))
-	}
-	r.Logf("race %s: outcome %s published at %d engine(s)", id, c.Outcome, len(c.OutcomeTaken))
-	return nil
+	return txid, taken, nil
 }
 
 // settleRace decides the settlement and builds it: the servers that
@@ -1256,7 +1290,7 @@ func (r *Racer) finishSettlement(ctx context.Context, id string, rc *Race) error
 		return fmt.Errorf("settlement %s is not mined yet (run the race again): %w", s.Tx.Txid, err)
 	}
 	s.Tx.BumpHex, s.Tx.Height, s.Tx.Coin = funding.BumpHex(mp), height, nil
-	rc.State, rc.Note = RaceSettled, ""
+	rc.State, rc.Note, rc.Settled = RaceSettled, "", r.Now().Unix()
 	if err := r.saveRaces(); err != nil {
 		return fmt.Errorf("state: %w", err)
 	}

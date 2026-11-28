@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
+	"time"
 
 	"github.com/lightwebinc/bweb/internal/host"
 	"github.com/lightwebinc/bweb/internal/web"
@@ -20,6 +22,12 @@ bweb race run -config FILE [-race ID | -site ID] [-close] [-retry] [-outcomes=fa
                                   order with ordinary reads, publish each outcome, and settle
                                   once K have passed. -close settles with those that have
                                   passed if at least t have, and otherwise closes the race unpaid
+bweb race audit -config FILE [-race ID | -site ID] [-every DURATION]
+                                  while a settled race's term runs, challenge each server it
+                                  paid again, at the address it advertises then, and publish
+                                  each outcome; one that fails is skipped by the site's next
+                                  race. -every repeats it at about that interval (jittered)
+                                  until the term ends
 bweb race reclaim -config FILE -race ID
                                   take an unpaid bounty back, after the race's deadline
 bweb race show -config FILE [-race ID]
@@ -57,6 +65,7 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 	closeIt := fs.Bool("close", false, "settle with those that passed, or close unpaid")
 	retry := fs.Bool("retry", false, "challenge again the servers that failed")
 	outcomes := fs.Bool("outcomes", true, "publish each challenge's outcome record")
+	every := fs.Duration("every", 0, "audit: again at about this interval until the term ends")
 	if err := fs.Parse(args[2:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, raceUsage)
 	}
@@ -64,7 +73,7 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("unexpected argument %q\n%s", fs.Arg(0), raceUsage)
 	}
 	switch cmd {
-	case "open", "run", "reclaim", "show":
+	case "open", "run", "audit", "reclaim", "show":
 	default:
 		return fmt.Errorf("unknown command race %s\n%s", cmd, raceUsage)
 	}
@@ -75,31 +84,14 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Publisher.Data == "" {
-		return errors.New("the configuration has no publisher block (publisher.data)")
+	if cmd == "audit" {
+		return auditCmd(ctx, cfg, *race, *site, *every, *outcomes, out)
 	}
-	h, err := host.OpenPublisher(cfg.Publisher)
+	r, done, err := openRacer(ctx, cfg, *outcomes, out)
 	if err != nil {
 		return err
 	}
-	defer h.Close()
-	p, err := host.NewPublisher(ctx, h, cfg.Publisher)
-	if err != nil {
-		return err
-	}
-	p.Logf = func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
-	if cfg.Store.Endpoint == "" {
-		return errors.New("bweb race reads the site's content from the publisher's gateway over S3: the store block needs endpoint, access_key and a secret")
-	}
-	store, err := web.NewS3Store(cfg.Store)
-	if err != nil {
-		return err
-	}
-	r, err := host.NewRacer(p, store)
-	if err != nil {
-		return err
-	}
-	r.Private, r.Outcomes = cfg.Publisher.ChallengePrivate, *outcomes
+	defer done()
 	// one names the race a command is about: -race, or the site's open one.
 	one := func() (string, error) {
 		if *race != "" {
@@ -169,7 +161,99 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 	if rc.Reclaim != nil {
 		view["reclaim"] = rc.Reclaim.Txid
 	}
+	if end := rc.TermEnd(); end != 0 {
+		view["term_ends"] = time.Unix(end, 0).UTC().Format(time.RFC3339)
+		view["audits"] = rc.Audits
+	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(view)
+}
+
+// openRacer opens the publisher's wallet and a racer over its gateway;
+// done closes the wallet.
+func openRacer(ctx context.Context, cfg *web.Config, outcomes bool, out io.Writer) (r *host.Racer, done func(), err error) {
+	if cfg.Publisher.Data == "" {
+		return nil, nil, errors.New("the configuration has no publisher block (publisher.data)")
+	}
+	if cfg.Store.Endpoint == "" {
+		return nil, nil, errors.New("bweb race reads the site's content from the publisher's gateway over S3: the store block needs endpoint, access_key and a secret")
+	}
+	h, err := host.OpenPublisher(cfg.Publisher)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := host.NewPublisher(ctx, h, cfg.Publisher)
+	if err != nil {
+		h.Close()
+		return nil, nil, err
+	}
+	p.Logf = func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
+	store, err := web.NewS3Store(cfg.Store)
+	if err != nil {
+		h.Close()
+		return nil, nil, err
+	}
+	r, err = host.NewRacer(p, store)
+	if err != nil {
+		h.Close()
+		return nil, nil, err
+	}
+	r.Private, r.Outcomes = cfg.Publisher.ChallengePrivate, outcomes
+	return r, h.Close, nil
+}
+
+// auditCmd audits a settled race's paid servers, once or every interval
+// until its term ends. The race is chosen once. The wallet is opened for
+// each round and closed between them, so other commands of the publisher
+// run in between. A looped audit ends at the term's end, or after five
+// rounds in a row that failed.
+func auditCmd(ctx context.Context, cfg *web.Config, race, site string, every time.Duration, outcomes bool, out io.Writer) error {
+	if race == "" && site == "" {
+		return errors.New("race audit needs -race or -site")
+	}
+	if every != 0 && every < time.Minute {
+		return errors.New("race audit: -every is at least a minute")
+	}
+	id := race
+	failures := 0
+	for {
+		r, done, err := openRacer(ctx, cfg, outcomes, out)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			var ok bool
+			if id, ok = r.TermRace(site); !ok {
+				done()
+				return fmt.Errorf("site %s has no settled race whose term runs (bweb race show lists them)", site)
+			}
+		}
+		err = r.Audit(ctx, id)
+		done()
+		switch {
+		case errors.Is(err, host.ErrTermOver):
+			fmt.Fprintf(out, "race %s: %v\n", id, err)
+			return nil
+		case err != nil && (every == 0 || errors.Is(err, host.ErrNotAudited) || ctx.Err() != nil):
+			return err
+		case err != nil:
+			if failures++; failures >= 5 {
+				return fmt.Errorf("race %s: five audit rounds in a row failed, the last: %w", id, err)
+			}
+			fmt.Fprintf(out, "race %s: audit: %v\n", id, err)
+		case every == 0:
+			return nil
+		default:
+			failures = 0
+		}
+		// About every, never on a beat a server could learn, and never
+		// less than a minute apart.
+		wait := max(time.Minute, time.Duration(float64(every)*(0.75+0.5*rand.Float64()))) //nolint:gosec // timing jitter, not a secret
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
 }
