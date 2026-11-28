@@ -96,6 +96,15 @@ type Payee struct {
 	Host     string `json:"host"`
 	Satoshis uint64 `json:"satoshis"`
 	Vout     uint32 `json:"vout"`
+	// URL is where its remittance goes: the address of the advertisement
+	// it passed at. Remitted is set once the server took it; RemitRefused
+	// says why it is not sent again; RemitTries and RemitError are the
+	// sends that reached no answer.
+	URL          string `json:"url,omitempty"`
+	Remitted     bool   `json:"remitted,omitempty"`
+	RemitRefused string `json:"remitRefused,omitempty"`
+	RemitTries   int    `json:"remitTries,omitempty"`
+	RemitError   string `json:"remitError,omitempty"`
 }
 
 // Settlement is the transaction that pays a race out.
@@ -726,7 +735,11 @@ func (r *Racer) Run(ctx context.Context, id string, o RunOptions) error {
 		return err
 	}
 	if rc.Settlement != nil {
-		return r.finishSettlement(ctx, id, rc)
+		if err := r.finishSettlement(ctx, id, rc); err != nil {
+			return err
+		}
+		r.remit(ctx, id, rc)
+		return nil
 	}
 	if rc.State != RaceOpen {
 		return nil
@@ -1177,7 +1190,7 @@ func (r *Racer) settleRace(ctx context.Context, id string, rc *Race, found map[s
 			return err
 		}
 		outs = append(outs, &transaction.TransactionOutput{Satoshis: py.Satoshis, LockingScript: dest})
-		payees = append(payees, Payee{Rank: py.Rank, Host: host, Satoshis: py.Satoshis, Vout: uint32(i)}) //nolint:gosec // at most K
+		payees = append(payees, Payee{Rank: py.Rank, Host: host, Satoshis: py.Satoshis, Vout: uint32(i), URL: candURL(rc, host)}) //nolint:gosec // at most K
 		sum += py.Satoshis
 	}
 	if sum != rc.Satoshis {
@@ -1201,7 +1214,11 @@ func (r *Racer) settleRace(ctx context.Context, id string, rc *Race, found map[s
 		return fmt.Errorf("state: %w", err)
 	}
 	r.Logf("race %s: settlement %s built: %d rank(s) paid", id, rc.Settlement.Tx.Txid, len(payees))
-	return r.finishSettlement(ctx, id, rc)
+	if err := r.finishSettlement(ctx, id, rc); err != nil {
+		return err
+	}
+	r.remit(ctx, id, rc)
+	return nil
 }
 
 // parseAdDisplay splits "<txid>.<vout>".

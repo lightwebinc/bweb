@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -149,8 +150,13 @@ type Advertiser struct {
 	// Metrics, when set, counts what the advertiser does.
 	Metrics *web.Metrics
 
-	last   map[string]string // the last line logged for a site
-	owners map[string][]byte // each site's owner key, once proven
+	last map[string]string // the last line logged for a site
+	// owners is each site's owner key, once proven; the settle route reads
+	// it too.
+	ownersMu sync.Mutex
+	owners   map[string][]byte
+	// remits bounds the remittances the settle route checks.
+	remits limiter
 
 	// rechecked is the sites whose published advertisement this run has
 	// found listed by the engine (or not, and published again).

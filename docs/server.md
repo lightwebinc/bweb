@@ -15,6 +15,7 @@ What a reader gets from `bweb` for each request. Settings are in
 | a `Host` no site answers to, or a site not `public` | `404` |
 | a path over 1,100 bytes | `414` |
 | `/.well-known/bweb/health`, on any host | `200 ok`, `Cache-Control: no-store`: the server answers. It does not say a site is whole |
+| `POST /.well-known/bweb/settle`, on any host, on a node that advertises | a race's remittance ([spec.md](spec.md) section 7, [configuration.md](configuration.md#what-a-serving-node-does)) |
 
 The `Host` header selects the site, compared without case and without a port.
 The path is cleaned before it becomes a key: no `.` or `..` segment reaches

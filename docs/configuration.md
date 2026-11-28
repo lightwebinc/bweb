@@ -381,11 +381,11 @@ bweb race reclaim -config bweb.json -race <race id>
 | Command | What it does |
 | --- | --- |
 | `race open` | prints the race's id, mints the hosting terms beside a hosting output of the bounty, waits for their block and hands them to the engines. One race a site at a time |
-| `race run` | asks every engine for the site's advertisements, ranks the servers by the block of each one's first advertisement (read from the chain, not from an engine), challenges them in rank order until `K` have passed (at most `3K + 8` servers a run), publishes an outcome record for each challenge, and, once `K` have passed, pays them by rank in one transaction. With fewer, the race stays open and the command says so (and exits non-zero): run it again as servers arrive |
+| `race run` | asks every engine for the site's advertisements, ranks the servers by the block of each one's first advertisement (read from the chain, not from an engine), challenges them in rank order until `K` have passed (at most `3K + 8` servers a run), publishes an outcome record for each challenge, and, once `K` have passed, pays them by rank in one transaction and sends each one its remittance at its advertised address. With fewer, the race stays open and the command says so (and exits non-zero): run it again as servers arrive |
 | `race run -close` | settles with the servers that have passed when at least `t` have; otherwise closes the race with nothing paid |
 | `race run -retry` | challenges again the servers that failed, in this race or the site's last. Without it a server that failed is not challenged again in the same race, and one that failed in the site's last race is skipped for this one |
 | `race run -outcomes=false` | publishes no outcome records (a race then needs no funding tree) |
-| `race show` | the races held; with `-race`, one race: its servers, their challenges and its settlement |
+| `race show` | the races held; with `-race`, one race: its servers, their challenges, its settlement and each payee's remittance (`remitted`, or why it is not sent again) |
 | `race reclaim` | spends an unpaid bounty back to the wallet, once the race's deadline has come |
 
 | Term | Flag | Default | Meaning |
@@ -412,15 +412,35 @@ terms, which a settlement or a reclaim spends.
 
 A node that advertises needs nothing more to race. It is challenged by
 ordinary reads at `host.url`, which cost it nothing a reader's do not.
-It is paid without being told: each pass, it remembers the open races of
-the sites it advertises (the terms its engine lists, verified against its
-own headers and signed by the site's owner), watches each hosting output, and when one is spent looks in
-the spending transaction for the output of each rank it could hold. One it
-finds is taken into the wallet once its transaction has mined, and logged:
+It is told when it is paid: once a settlement mines, the publisher's
+client sends each payee a remittance at `POST /.well-known/bweb/settle`
+on `host.url` (any host name). The node takes it only when everything in it
+follows from the race ([spec.md](spec.md) section 7): the terms are the
+site owner's, the output pays the key it derives for itself, and both
+transactions verify against its own headers. The payment goes into the
+wallet at once and is recorded at the next pass:
 
 ```text
-bweb: site <id>: paid 12600 satoshis at rank 1 by race <race id> (<txid>.0)
+bweb: site <id>: paid 12600 satoshis at rank 1 by race <race id> (<txid>.0), remitted
 ```
+
+| Answer | When |
+| --- | --- |
+| `200` | the payment is in the wallet (again `200` for the same payment) |
+| `202` | the settlement cannot be checked against the node's headers yet: sent again later |
+| `400` | something in it does not follow from the race |
+| `429` | past 120 remittances a minute, from everyone |
+| `503` | the node's headers or engine did not answer |
+
+A node that missed its remittance still finds its payment: each pass, it
+remembers the open races of the sites it advertises (the terms its engine
+lists, verified against its own headers and signed by the site's owner),
+watches each hosting output, and when one is spent looks in the spending
+transaction for the output of each rank it could hold. One it finds is
+taken into the wallet once its transaction has mined, and logged the same
+way, without `remitted`. A payment is counted once, however it is found.
+`bweb_remittances_total{result}` counts the route's answers: `taken`,
+`held`, `refused`, `busy`, `limited`.
 
 The races watched and the payments taken are kept in `ads.json`.
 

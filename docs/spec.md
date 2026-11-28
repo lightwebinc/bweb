@@ -301,11 +301,38 @@ the race with at least `t`, one transaction spends the hosting output:
 | Each output | P2PKH to the key BRC-29 derives for the host under the publisher's key (`owner`): derivation prefix `base64(C)`, suffix `base64(uint16be(rank))` |
 | Fee | from another input of the publisher's |
 
-Every part of a payee's derivation is public or its own, so a paid host
-finds its output from the spend of the hosting output alone: it derives its
-key for each rank from 1 to `K` and looks for it in the spending
-transaction. No message to the host is needed; a remittance route for
-hosts that want one is left for later.
+**Remittance.** Once the settlement has mined, the publisher's client sends
+each payee a BRC-29 remittance, unicast, never on the plane: a `POST` to
+`/.well-known/bweb/settle` at the URL of the advertisement the payee passed
+at, as JSON:
+
+| Field | Value |
+| --- | --- |
+| `site`, `race` | the site's id and the terms transaction's id, 64 hex digits each |
+| `rank` | the payee's rank, 1 to `K` |
+| `transaction` | the settlement, Atomic BEEF with its proof, standard base64 |
+| `terms` | the terms transaction, Atomic BEEF with its proof, standard base64 |
+| `outputIndex` | the payee's output in the settlement |
+| `derivationPrefix`, `derivationSuffix` | `base64(C)` and `base64(uint16be(rank))` |
+| `senderIdentityKey` | the publisher's key (`owner`), 66 hex digits |
+
+A host takes it only when everything in it follows from the race: the terms
+transaction is `race`, names `site`, is signed by the sender, who is the
+site's owner, and is mined under the host's own headers; the prefix and the
+suffix are the race's and the rank's, the rank 1 to `K`; the settlement
+spends the race's hosting output, is mined under the host's own headers,
+and its output `outputIndex` pays the key BRC-29 derives for the host with
+them. The host answers `200` once the payment is in its wallet (again `200`
+for the same payment), `202` for a settlement it cannot check against its
+headers yet (no proof, or a block past its tip), `400` for anything that
+does not follow, `413` past 256 KiB, `429` past 120 a minute, and `503` when
+what checks it (its headers, its engine) did not answer. The client sends
+again what was held or not answered, at its next run, twelve times at most.
+
+Every part of a payee's derivation is public or its own, so a host that
+missed its remittance still finds its output from the spend of the hosting
+output alone: it derives its key for each rank from 1 to `K` and looks for
+it in the spending transaction.
 
 **Reclaim.** A hosting output not spent by a settlement may be spent back
 by its owner once `deadline` blocks have passed since it mined. Nothing on

@@ -60,6 +60,8 @@ func (a *Advertiser) Payouts() []Payout { return append([]Payout(nil), a.st.Payo
 // watch remembers the races open for the sites the host advertises, and
 // takes the host's payment from each one that has settled.
 func (a *Advertiser) watch(ctx context.Context) {
+	// What remittances paid first: a race they finished is not watched.
+	a.takeRemitted()
 	changed := false
 	sites := make([]string, 0, len(a.st.Ads))
 	for site, ad := range a.st.Ads {
@@ -95,11 +97,7 @@ func (a *Advertiser) watch(ctx context.Context) {
 			continue
 		}
 		if done {
-			delete(a.st.Races, id)
-			a.st.Finished = append(a.st.Finished, id)
-			if len(a.st.Finished) > 4*maxWatched {
-				a.st.Finished = a.st.Finished[len(a.st.Finished)-4*maxWatched:]
-			}
+			a.finishRace(id)
 			changed = true
 		}
 	}
@@ -169,7 +167,10 @@ func (a *Advertiser) remember(ctx context.Context, site string) (bool, error) {
 // names another owner cannot carry this site's id. It is asked once a
 // site. Nil when the engine does not answer one that holds.
 func (a *Advertiser) siteOwner(ctx context.Context, site string) []byte {
-	if o := a.owners[site]; o != nil {
+	a.ownersMu.Lock()
+	o := a.owners[site]
+	a.ownersMu.Unlock()
+	if o != nil {
 		return o
 	}
 	answers, err := lookup.Query(ctx, nil, a.Engine, lookup.Question{Service: siterec.LookupService, Query: map[string]string{"kind": "site", "site": site}})
@@ -189,10 +190,12 @@ func (a *Advertiser) siteOwner(ctx context.Context, site string) []byte {
 		if hex.EncodeToString(id[:]) != site || hex.EncodeToString(rec.Site[:]) != site {
 			continue
 		}
+		a.ownersMu.Lock()
 		if a.owners == nil {
 			a.owners = map[string][]byte{}
 		}
 		a.owners[site] = rec.Owner
+		a.ownersMu.Unlock()
 		return rec.Owner
 	}
 	return nil
@@ -277,10 +280,11 @@ func (a *Advertiser) collect(ctx context.Context, w *Watched) (bool, error) {
 	if _, err := a.h.Wallet.Pool.Add(*found); err != nil {
 		return false, fmt.Errorf("taking its payment %s.%d into the wallet: %w", by, found.Vout, err)
 	}
-	a.st.Payouts = append(a.st.Payouts, Payout{Site: w.Site, Race: w.Txid, Txid: by, Vout: found.Vout, Rank: rank, Satoshis: found.Satoshis, Height: height})
-	if len(a.st.Payouts) > maxWatched {
-		a.st.Payouts = a.st.Payouts[len(a.st.Payouts)-maxWatched:]
+	if a.paid(by, found.Vout) {
+		// A remittance took it first.
+		return true, nil
 	}
+	a.addPayout(Payout{Site: w.Site, Race: w.Txid, Txid: by, Vout: found.Vout, Rank: rank, Satoshis: found.Satoshis, Height: height})
 	a.Logf("bweb: site %s: paid %d satoshis at rank %d by race %s (%s.%d)", w.Site, found.Satoshis, rank, w.Txid, by, found.Vout)
 	return true, nil
 }
