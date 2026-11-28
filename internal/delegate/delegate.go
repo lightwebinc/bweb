@@ -1,5 +1,5 @@
 // Package delegate is the owner's side of a site's delegation through borg
-// (1bsv-ops docs/apps/bweb/design.md section 16.5): a site's owner names
+// (docs/configuration.md, "Publishing a site"): a site's owner names
 // delegates as writers of the site's bucket, and its own service applies a
 // delegate's entries only while borg allows the delegate the site's write
 // permission. The decision is made where the owner signs, never by a node

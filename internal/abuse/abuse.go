@@ -5,9 +5,8 @@
 // is appended to a log signed by the operator's key, naming the report it
 // answers. Policy stays with each operator: nothing here binds another.
 //
-// A report's fields are those the long-term report record carries
-// (1bsv-ops docs/apps/bweb/abuse-plan.md section 3), so the same document
-// rides a report channel on the plane when one exists.
+// A report's fields are those a report record on the plane would carry,
+// so the same document can ride a report channel when one exists.
 package abuse
 
 import (
