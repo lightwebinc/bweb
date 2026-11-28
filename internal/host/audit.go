@@ -143,7 +143,15 @@ func (r *Racer) Audit(ctx context.Context, id string) error {
 			}
 			res, err := ch.Run(ctx, cur.url)
 			if err != nil {
-				return fmt.Errorf("auditing %s at %s: %w", short(py.Host), cur.url, err)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				// The publisher's own side failed (its store could not serve
+				// what it drew): no verdict on this server, and the others
+				// are audited all the same. A race stops here instead, since
+				// passing over a server there could pay one ranked below it.
+				r.Logf("race %s: audit of server %s: no verdict: %v", id, short(py.Host), err)
+				continue
 			}
 			if res.Samples == 0 {
 				r.Logf("race %s: audit of server %s: the publisher's store served nothing to sample; no verdict", id, short(py.Host))
