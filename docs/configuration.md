@@ -286,9 +286,11 @@ blocks deep under the node's own headers, the site is no larger than
 `largest_site_bytes`, and the race's lowest paid rank gets at least the
 node's price: the larger of `minimum` and `per_gib_day` for the site's size
 and the race's term. The site's size is what the node's store lists for its
-bucket (either kind of store lists), kept ten minutes; while a listing
-fails, terms that price by size or bound it are not met. A race that does
-not meet them is logged with the reason, once:
+bucket (either kind of store lists, within two minutes), kept ten minutes.
+A listing that fails is tried again after a minute, and the last size
+listed stands for an hour meanwhile; with none, terms that price by size
+or bound it are not met. A race that does not meet them is logged with the
+reason, once:
 
 ```text
 bweb: advertise: site <id>: no open race meets this node's terms (race <id>: its lowest paid rank gets 12426 satoshis; this node asks 15000 for this site and term); not advertised
@@ -304,8 +306,10 @@ provider's terms are answered, for a publisher deciding what to offer:
 ```
 
 The document informs; the node's decision to advertise is what holds a
-race to its terms. A node without `host.terms` answers the same document
-without `hosting`, and in `terms` mode advertises for any open race.
+race to its terms. With `advertise` `always` a node publishes its terms but
+advertises every site it serves; the document's `advertise` says which. A
+node without `host.terms` answers the same document without `hosting`, and
+in `terms` mode advertises for any open race.
 
 What the node does, by itself:
 

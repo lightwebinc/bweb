@@ -264,7 +264,10 @@ func BucketBytes(ctx context.Context, l Lister, bucket string) (uint64, error) {
 		for _, o := range objs {
 			n += o.Size
 		}
-		if !more || len(objs) == 0 {
+		if more && len(objs) == 0 {
+			return 0, fmt.Errorf("bucket %s: an empty page says more follow", bucket)
+		}
+		if !more {
 			return n, nil
 		}
 		after = objs[len(objs)-1].Key

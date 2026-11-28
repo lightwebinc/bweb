@@ -547,6 +547,19 @@ func (a *Advertiser) addPayout(p Payout) {
 	if len(a.st.Payouts) > maxWatched {
 		a.st.Payouts = a.st.Payouts[len(a.st.Payouts)-maxWatched:]
 	}
+	if p.Until > a.st.Paid[p.Site] {
+		if a.st.Paid == nil {
+			a.st.Paid = map[string]int64{}
+		}
+		a.st.Paid[p.Site] = p.Until
+	}
+	// A term long over says nothing more.
+	now := a.Now().Unix()
+	for site, until := range a.st.Paid {
+		if until < now-86400 {
+			delete(a.st.Paid, site)
+		}
+	}
 }
 
 // finishRace moves a race to the finished ones, watched or not yet, so an

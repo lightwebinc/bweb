@@ -139,4 +139,12 @@ func TestBucketBytes(t *testing.T) {
 	if _, err := BucketBytes(context.Background(), &pagedLister{n: 4, fail: true}, "b"); err == nil {
 		t.Fatal("a failed listing gave a size")
 	}
+	if _, err := BucketBytes(context.Background(), emptyMore{}, "b"); err == nil {
+		t.Fatal("an empty page that says more follow gave a size")
+	}
 }
+
+// emptyMore answers an empty page that says more follow.
+type emptyMore struct{}
+
+func (emptyMore) List(context.Context, string, string) ([]Object, bool, error) { return nil, true, nil }

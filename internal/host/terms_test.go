@@ -176,6 +176,9 @@ func TestAdvertisePaidTerm(t *testing.T) {
 	if len(pays) != 1 || pays[0].Until != r.now.Unix()+int64(o.Term) {
 		t.Fatalf("payouts %+v", pays)
 	}
+	// The paid term outlives the payment's own row: the state keeps only
+	// the newest payments of all sites.
+	n.a.st.Payouts = nil
 	// Inside the renewal margin, with the race closed: renewed all the same.
 	r.now = time.Unix(int64(first.Expiry)-int64(n.cfg.RenewBeforeSeconds)+10, 0)
 	n.a.Pass(ctx)
@@ -189,4 +192,36 @@ func TestAdvertisePaidTerm(t *testing.T) {
 	if got := n.a.Ads()[x.site]; got.Txid != renewed.Txid {
 		t.Fatalf("renewed past the paid term: %+v", got)
 	}
+}
+
+// A site's size is listed at most every sizeFor; a listing that fails is
+// not tried again for failFor, and the last size stands for staleFor.
+func TestSiteBytesKept(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	calls, fail := 0, false
+	a := &Advertiser{Now: func() time.Time { return now }, SiteBytes: func(context.Context, string) (uint64, error) {
+		calls++
+		if fail {
+			return 0, errors.New("no listing")
+		}
+		return 100, nil
+	}}
+	ctx := context.Background()
+	got := func(want uint64, wantErr bool, wantCalls int) {
+		t.Helper()
+		n, err := a.siteBytes(ctx, "s")
+		if n != want || (err != nil) != wantErr || calls != wantCalls {
+			t.Fatalf("%d %v after %d calls; want %d, error %t, %d calls", n, err, calls, want, wantErr, wantCalls)
+		}
+	}
+	got(100, false, 1)
+	got(100, false, 1) // kept
+	now, fail = now.Add(sizeFor), true
+	got(100, false, 2) // the listing failed: the last size stands
+	got(100, false, 2) // and is not tried again for failFor
+	now = now.Add(staleFor)
+	got(0, true, 3) // too old to stand
+	got(0, true, 3)
+	now, fail = now.Add(failFor), false
+	got(100, false, 4)
 }

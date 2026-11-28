@@ -302,7 +302,7 @@ func (a *Advertiser) collect(ctx context.Context, w *Watched) (bool, error) {
 // paidThrough is when the last term a race paid this node for the site
 // ends, Unix seconds; zero when none did.
 func (a *Advertiser) paidThrough(site string) int64 {
-	var until int64
+	until := a.st.Paid[site]
 	for _, p := range a.st.Payouts {
 		if p.Site == site && p.Until > until {
 			until = p.Until

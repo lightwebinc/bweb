@@ -64,35 +64,60 @@ type sizes struct {
 }
 
 type sized struct {
-	bytes uint64
-	at    time.Time
+	bytes  uint64
+	at     time.Time // when bytes was listed; zero for none yet
+	failed time.Time // when a listing last failed
+	err    error
 }
 
-// sizeFor is how long a site's size is kept.
-const sizeFor = 10 * time.Minute
+const (
+	// sizeFor is how long a site's size is kept; staleFor how long a
+	// size is used past that while listings fail; failFor how long a
+	// failed listing is not tried again.
+	sizeFor  = 10 * time.Minute
+	staleFor = time.Hour
+	failFor  = time.Minute
+	// sizeWait bounds one listing of a site.
+	sizeWait = 2 * time.Minute
+)
 
-// siteBytes is a site's size, from SiteBytes, kept for sizeFor.
+// siteBytes is a site's size, from SiteBytes, kept for sizeFor. A listing
+// that fails is not tried again for failFor, and the last size listed
+// stands for staleFor meanwhile.
 func (a *Advertiser) siteBytes(ctx context.Context, site string) (uint64, error) {
 	if a.SiteBytes == nil {
 		return 0, fmt.Errorf("this node cannot list its store")
 	}
 	now := a.Now()
 	a.size.mu.Lock()
-	s, ok := a.size.seen[site]
+	s := a.size.seen[site]
 	a.size.mu.Unlock()
-	if ok && now.Sub(s.at) < sizeFor {
+	if !s.at.IsZero() && now.Sub(s.at) < sizeFor {
 		return s.bytes, nil
 	}
-	n, err := a.SiteBytes(ctx, site)
-	if err != nil {
+	stale := func(err error) (uint64, error) {
+		if !s.at.IsZero() && now.Sub(s.at) < staleFor {
+			return s.bytes, nil
+		}
 		return 0, err
 	}
+	if !s.failed.IsZero() && now.Sub(s.failed) < failFor {
+		return stale(s.err)
+	}
+	lctx, cancel := context.WithTimeout(ctx, sizeWait)
+	n, err := a.SiteBytes(lctx, site)
+	cancel()
 	a.size.mu.Lock()
+	defer a.size.mu.Unlock()
 	if a.size.seen == nil {
 		a.size.seen = map[string]sized{}
 	}
+	if err != nil {
+		s.failed, s.err = now, err
+		a.size.seen[site] = s
+		return stale(err)
+	}
 	a.size.seen[site] = sized{bytes: n, at: now}
-	a.size.mu.Unlock()
 	return n, nil
 }
 
@@ -102,7 +127,9 @@ func (a *Advertiser) siteBytes(ctx context.Context, site string) (uint64, error)
 // them: the next pass asks again.
 func (a *Advertiser) meets(ctx context.Context, site string, t *siterec.Terms, height uint32) (bool, string) {
 	c := a.cfg.Terms
-	owner := a.siteOwner(ctx, site)
+	octx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	owner := a.siteOwner(octx, site)
+	cancel()
 	switch {
 	case owner == nil:
 		return false, "the site's owner is not known yet"
@@ -142,10 +169,18 @@ func (a *Advertiser) openTerms(ctx context.Context, site string, outs []*transac
 		}
 		// The depth is read from the terms' own proof, held to this
 		// node's headers, not from the engine's word.
-		if ok, err := chaintoken.MinedCheck(ctx, tx, a.h.View.Headers); err != nil || !ok {
-			continue
+		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		ok, err := chaintoken.MinedCheck(hctx, tx, a.h.View.Headers)
+		if err == nil && ok {
+			var closed bool
+			if closed, err = a.hostingSpent(hctx, tx.TxID().String(), t.Vout); err == nil && closed {
+				ok = false
+			} else {
+				err = nil
+			}
 		}
-		if closed, err := a.hostingSpent(ctx, tx.TxID().String(), t.Vout); err == nil && closed {
+		cancel()
+		if err != nil || !ok {
 			continue
 		}
 		ok, w := a.meets(ctx, site, t, tx.MerklePath.BlockHeight)

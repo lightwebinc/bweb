@@ -77,6 +77,10 @@ type State struct {
 	Races    map[string]*Watched `json:"races,omitempty"`
 	Payouts  []Payout            `json:"payouts,omitempty"`
 	Finished []string            `json:"finished,omitempty"`
+	// Paid is when the last term a race paid this node for each site
+	// ends, Unix seconds: kept apart from Payouts, which keeps only the
+	// newest payments of all sites.
+	Paid map[string]int64 `json:"paid,omitempty"`
 }
 
 func statePath(data string) string { return filepath.Join(data, "ads.json") }
@@ -379,14 +383,16 @@ func (a *Advertiser) due(ctx context.Context, site string, ad *Ad) (*due, error)
 // holds each answer to the host's own chain view. An engine never learns
 // that a race settled or was reclaimed (a payment carries no bweb record,
 // spec section 8), so terms it answers may be closed: terms whose hosting
-// output the chain shows spent by a mined transaction are not open. Terms
-// the chain cannot answer for, or an answer that does not read as terms,
+// output the chain shows spent by a mined transaction are not open. With
+// host.terms set, each race is held to the node's own terms (openTerms),
+// and one that cannot be checked now is not open. Without them, terms the
+// chain cannot answer for, or an answer that does not read as terms,
 // count as open, as the engine's word did before: a host that cannot ask
 // goes on advertising rather than dropping out of a race.
 func (a *Advertiser) termsOpen(ctx context.Context, site string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	answers, err := lookup.Query(ctx, nil, a.Engine, lookup.Question{Service: siterec.LookupService, Query: map[string]string{"kind": "terms", "site": site}})
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	answers, err := lookup.Query(qctx, nil, a.Engine, lookup.Question{Service: siterec.LookupService, Query: map[string]string{"kind": "terms", "site": site}})
+	cancel()
 	if err != nil {
 		return false, err
 	}
@@ -394,7 +400,8 @@ func (a *Advertiser) termsOpen(ctx context.Context, site string) (bool, error) {
 		return false, nil
 	}
 	if a.cfg.Terms != nil {
-		// The node's own terms decide, each race held to them.
+		// The node's own terms decide, each race held to them; each step
+		// is bounded on its own, the site's size longest.
 		var txs []*transaction.Transaction
 		for _, o := range answers[0].Answer.Outputs {
 			if tx, err := transaction.NewTransactionFromBEEF(o.Beef); err == nil {
@@ -403,6 +410,8 @@ func (a *Advertiser) termsOpen(ctx context.Context, site string) (bool, error) {
 		}
 		return a.openTerms(ctx, site, txs), nil
 	}
+	ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	for _, o := range answers[0].Answer.Outputs {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
 		if err != nil {
