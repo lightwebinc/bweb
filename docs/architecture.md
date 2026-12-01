@@ -159,5 +159,7 @@ Other programs import these; everything under `internal/` is bweb's own.
   a hosting race, run with `bweb race`: terms, serving challenges made of
   ordinary reads, outcome records, and a settlement by rank
   ([spec.md](spec.md) section 7).
-- Names are ordinary DNS records an operator sets. Certified addresses and a
-  dynamic DNS path come later.
+- Names are ordinary DNS records an operator sets, or a
+  [bdns](https://github.com/lightwebinc/bdns) zone: its owner binds a name
+  to a site, and a renderer answers it only with servers that pass
+  `bweb check` on its own node.

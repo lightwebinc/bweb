@@ -186,7 +186,9 @@ not to redirects, refusals, failures or a plain `404`.
 
 A rule may not set the headers that describe the bytes: `Content-Length`,
 `Content-Range`, `ETag`, `Accept-Ranges`, `Transfer-Encoding`, `Connection` or
-`Date`. A configuration that tries is refused at start.
+`Date`. A configuration that tries is refused at start. A rule that names a
+`Bweb-` header sets nothing: those are the node's own
+([server.md](server.md#headers)).
 
 ## The host's wallet
 
@@ -363,7 +365,7 @@ minting the record's next token.
 | --- | --- | --- | --- |
 | `publisher.data` | yes | | where the publisher's coin and its sites' chains are kept. Mode `0700`. Back it up: it holds each site's chain |
 | `publisher.identity_file` | no | the identity `bweb init` made under `data` | the bucket owner's identity file. A site's key is its bucket owner's key, so name the identity that owns the bucket. The file is read, never written; the owner's bstore wallet is not touched |
-| `publisher.engines` | yes | | the overlay engines the site's tokens and a race's records are submitted to, and that a race asks for the servers advertising the site. Name every engine a serving node publishes at: a node publishes its advertisement at its own engine only |
+| `publisher.engines` | yes | | the overlay engines the site's tokens and a race's records are submitted to, and that a race asks for the servers advertising the site. Name every engine a serving node publishes at: a node publishes its advertisement at its own engine, and at no other unless its `engine.submit` carries it further |
 | `publisher.challenge_private` | no | `false` | let a race challenge a server whose advertised address is loopback, private, link-local, shared (100.64.0.0/10), reserved or NAT64. Off, such a server fails unread: an advertisement is anyone's, and its URL must not point your client at your own network. On for a test network |
 | `publisher.org.hall`, `publisher.org.key`, `publisher.org.hosts` | for `site anchor` | | the borg organization that grants delegates: its hall, its key (66 hex digits) and the hosts its records are read from |
 | `publisher.delegates` | no | | delegates' keys (66 hex digits), each named a writer of the site's bucket (`bstore anchor -add-writer`) |
@@ -609,7 +611,7 @@ signature.
 | --- | --- |
 | no `listen` (and no `check.listen`), or `bweb -config` on a file with no `listen` | the server has nowhere to answer |
 | neither `store.gateway` nor `store.endpoint` with its `access_key` and secret; or both | it cannot read, or it is told two places to read |
-| `store.gateway` naming a configuration that does not load, an identity that was not made (`bstore s3d init`), or a gateway that does not name a configured site's bucket | the gateway in the process would not start, or could not serve the site. A site read from its record is not checked at start: if the gateway does not name its bucket, its reads answer `503` and the log says `no such bucket` |
+| `store.gateway` naming a configuration that does not load, an identity that was not made (`bstore s3d init`), or a gateway that does not name a configured site's bucket | the gateway in the process would not start, or could not serve the site. A site read from its record is not checked at start: a `read_only` gateway takes its bucket when the record names it, and a site whose bucket the gateway does not take is not served (`404`), with the reason logged ([above](#store)) |
 | a `secret_file` or `deny_file` that cannot be read | the server would run without its key or its refusals |
 | a negative `max_reads` or `read_wait_ms` | they are bounds |
 | a site without `id`, `bucket` or a host | it cannot be addressed |

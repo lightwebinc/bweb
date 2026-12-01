@@ -1,7 +1,7 @@
 # bweb records: specification
 
-**Draft.** Not frozen: the formats may change until bweb's first release
-that carries them. The codec is [`siterec`](../siterec).
+**Draft.** Nothing here is frozen yet: the formats may change between
+releases. The codec is [`siterec`](../siterec).
 
 bweb keeps a site's settings, its hosting offers, the servers that serve it
 and the results of auditing them as records on the site's own overlay topic,
