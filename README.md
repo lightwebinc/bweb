@@ -1,14 +1,22 @@
 # bweb
 
+[![CI](https://github.com/lightwebinc/bweb/actions/workflows/ci.yml/badge.svg)](https://github.com/lightwebinc/bweb/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/lightwebinc/bweb)](https://github.com/lightwebinc/bweb/releases)
+[![Go Reference](https://pkg.go.dev/badge/github.com/lightwebinc/bweb.svg)](https://pkg.go.dev/github.com/lightwebinc/bweb)
+[![Go version](https://img.shields.io/github/go-mod/go-version/lightwebinc/bweb)](go.mod)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
 **A web origin whose servers compete.** Websites kept in
 [bstore](https://github.com/lightwebinc/bstore) buckets, served free to readers
 by any web node that holds them, behind the web server an operator already
 runs.
 
 > [!WARNING]
-> **Experimental and private.** bweb is part of bstack, the applications and
-> patterns built on BSV Layered Multicast. Interfaces, formats and behavior may
-> change between releases; pin an exact version.
+> **Experimental software.** bweb is part of [bstack](https://github.com/lightwebinc/bstack),
+> the applications and patterns built on [BSV Layered Multicast](https://github.com/lightwebinc/bsv-multicast).
+> It is published to be built on and improved. Interfaces, formats and behavior may change
+> rapidly between releases; pin an exact version. Nothing in the record
+> specification is frozen yet ([docs/spec.md](docs/spec.md)).
 
 A publisher puts a static site into a bstore bucket with ordinary S3 tooling.
 The bucket's records and bytes travel once, over a multicast plane, to every
@@ -25,10 +33,11 @@ publisher's permission or a contract with anyone else.
 | --- | --- |
 | Content that proves itself | Every object a reader gets was verified against the bucket's token chain and its content hash first. The `ETag` is the content's SHA-256 |
 | Servers that are interchangeable | A web node is a bstore replica plus the `bweb` server. Any operator can run one; a reader's request lands on whichever answers |
+| Servers that compete to host you | A publisher posts a bounty for one term. The first nodes that prove, by ordinary reads, that they serve the site are paid by rank, and audited while the term runs |
 | One publish, every node | A put is carried once over the plane; every node that asked for the site's topics receives the same bytes |
 | Your web stack unchanged | `bweb` speaks plain HTTP behind Caddy, NGINX or any front you run. It adds no TLS, caching or compression of its own |
 | Updates with an audit trail | A site changes when its owner anchors a new token. Each version is a mined transaction anyone can check |
-| A deny list per node | An operator refuses a site, an object or a content hash with `451`, without touching anyone else's node |
+| A deny list per node | An operator refuses a site, a publisher, an object or a content hash with `451`, without touching anyone else's node, and can take signed abuse reports and keep a signed log of what it decided |
 | Reads that keep working | A node that has read an object serves it from its own store when every provider is down |
 
 ## How it works
@@ -59,6 +68,28 @@ flowchart LR
    the node's gateway on loopback, and serves it with `GET` and `HEAD`.
 
 The details, with sequence diagrams: [docs/architecture.md](docs/architecture.md).
+
+## What is built
+
+| Piece | What | Where |
+| --- | --- | --- |
+| the server | `bweb`: sites by `Host`, index and error documents, header rules, the deny list | [docs/server.md](docs/server.md), [docs/configuration.md](docs/configuration.md) |
+| site record | a site's settings (bucket, names, documents, header rules) in a record signed by the bucket owner's key, on the site's own topic; `bweb site` mints and updates it, and nodes read it instead of a file | `siterec/`, [docs/spec.md](docs/spec.md) section 2 |
+| serving advertisement | a node announces the sites it serves and where, paid from its own wallet | [docs/configuration.md](docs/configuration.md#advertising) |
+| hosting race | `bweb race`: a publisher's bounty for serving, challenges made of ordinary reads, outcome records, settlement by rank, a remittance to each paid node, audits during the term; a node's own terms | `challenge/`, [docs/spec.md](docs/spec.md) section 7 |
+| abuse desk | signed reports at a node, recognized reporters, a signed action log; `bweb abuse` and `bweb whois` | [docs/configuration.md](docs/configuration.md#the-abuse-desk) |
+| the checker | `bweb check`: this node's own verdict on whether an address serves a site, for a DNS renderer beside it | [docs/check.md](docs/check.md) |
+| overlay module | admits a site's records on a host and answers lookups (`tm_bweb_<site>`, `ls_bweb`) | `module/` |
+
+## What it runs with
+
+| Part | What |
+| --- | --- |
+| [bstore](https://github.com/lightwebinc/bstore) | the store: its gateway runs inside `bweb` or beside it, and a publisher writes through one |
+| an overlay host | a Go overlay host that mounts bstore's module and `module/`: [overlay-engine](https://github.com/lightwebinc/overlay-engine) |
+| a front server | Caddy, NGINX or any other, for TLS, caching and compression |
+| coin | none to serve. A node pays the miner fee of each advertisement from its own wallet; a publisher pays for a site's record and a race's bounty from theirs |
+| [bdns](https://github.com/lightwebinc/bdns) | optional: a name bound to a site in a zone its owner publishes, answered only with servers that pass `bweb check` on the answering node |
 
 ## Quickstart
 

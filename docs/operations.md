@@ -35,14 +35,14 @@ the gateway's `metrics_listen` is served by `bweb`'s process.
 | Setting | For a web node | Why |
 | --- | --- | --- |
 | `listen` | `127.0.0.1:9000` | only `bweb` reads it |
-| `buckets` | every site's bucket (`bucket`, `owner`, `id`) | the gateway serves only buckets it names |
+| `buckets` | the bucket (`bucket`, `owner`, `id`) of every site whose `bucket` is in `bweb`'s file. A site read from its record needs none on a `read_only` gateway inside `bweb` | the gateway serves only buckets it names; inside `bweb`, a `read_only` one also takes the bucket a served site's record names ([configuration.md](configuration.md#store)) |
 | `identities`, `access_keys` | one identity and one key for `bweb` | the bucket owner never names this identity a writer, so the key can read and never write |
 | `keep_fetched` | `true` | an object fetched from a provider is kept, and served from the node's store from the next read on |
 | `read_memory_ms` | `1000` (bstore 0.34.0 and later) | the gateway remembers what a key was proven to name while the bucket's token is unchanged, and asks a host again at most this often. Without it every read asks a host and verifies the answer, which was most of a node's work. A site's new content is served at most this much later |
 | `store_bytes` | what the node can give its store | bounds what is kept |
 | `limits.requests_per_sec`, `limits.burst` | beside `bweb` only: the node's peak reads a second. bstore's default is 500 | every reader shares `bweb`'s one key; past the bound the gateway answers `503 SlowDown`. Inside `bweb` there is no key and no such bound |
 | `limits.reads` | at least `store.max_reads` in `bweb` plus other clients | reads in flight the gateway takes before shedding |
-| `providers` or `facade` | at least one | the gateway does not yet start as a reader only without one ([roadmap.md](roadmap.md)) |
+| `read_only` | `true` on a gateway that takes no puts (bstore 0.37.0 and later) | a gateway that only reads: it needs no facade or provider of its own, refuses every write and never spends. Without it, name at least one of `providers` or `facade` |
 
 A high read bound costs the gateway no memory. It remembers the signatures
 of writes against replay, never of reads: a reading gateway held 50 MB
@@ -80,7 +80,7 @@ Releases are named `vX.Y.Z`; set `V` to the one you install.
 ### Binary and systemd
 
 ```bash
-V=0.5.0
+V=0.10.1
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/bweb_${V}_linux_amd64.tar.gz
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
@@ -171,8 +171,12 @@ known small page of it.
 Point each site's name at the node with ordinary DNS records (`A`, `AAAA`, or a
 `CNAME` to the node's name), and list the name in the site's `hosts`. Several
 nodes serving one site: one record per node, or a load balancer or anycast
-address in front of them. A dynamic, verifiable naming path is planned
-([roadmap.md](roadmap.md)).
+address in front of them.
+
+A name can also come from a [bdns](https://github.com/lightwebinc/bdns)
+zone: the zone's owner binds the name to the site, and each renderer
+answers it only with servers that pass the checker on its own node
+([the checker](#the-checker), [check.md](check.md)).
 
 ## 5. The deny list
 
@@ -243,8 +247,11 @@ with the Go runtime's and the process's own (`go_*`, `process_*`).
 | `bweb_store_reads_total{result}` | reads of the gateway: `ok`, `not_found`, `busy` (no slot within `store.read_wait_ms`), `slow_down` (the gateway shed it), `canceled`, `error`. More than the requests: a missing path costs a read for its directory and one for the error document |
 | `bweb_store_read_seconds` | a read from its slot to the gateway's answer headers (beside) or to the key proven and the object opened (inside) |
 | `bweb_record_polls_total{result}`, `bweb_record_sites_served` | reads of site records from the engine, and how many record sites are served |
+| `bweb_refused_total{by}` | `451` answers by the kind of deny entry that matched: `site`, `owner`, `host`, `object` |
 | `bweb_advertisements_total{event}` | advertisements `minted`, `mined`, `published`, `dropped` |
+| `bweb_remittances_total{result}` | a race's remittances at the settle route: `taken`, `held`, `refused`, `busy`, `limited` |
 | `bweb_wallet_satoshis`, `bweb_wallet_outputs` | the host wallet's coin |
+| `bweb_build_info{version}` | the running build |
 
 `bweb check` serves the store's metrics and its own (`bweb_check_*`,
 [check.md](check.md#5-metrics)) at its file's `metrics_listen`.
@@ -259,8 +266,10 @@ the gateway is.
 
 ## 7. Upgrades
 
-`bweb` holds no state. Install the new binary and restart it; reads in flight
-get 20 seconds to finish. Read the [changelog](../CHANGELOG.md) first: until
+Serving holds no state. A node that advertises keeps its wallet and its
+records under `host.data`, and an abuse desk its reports and log under
+`operator.dir`; both are read again at start. Install the new binary and
+restart it; reads in flight get 20 seconds to finish. Read the [changelog](../CHANGELOG.md) first: until
 1.0, a minor release may change the configuration.
 
 ## Troubleshooting
@@ -274,4 +283,4 @@ get 20 seconds to finish. Read the [changelog](../CHANGELOG.md) first: until
 | `503` "The gateway's header source did not answer" | the gateway's header source (a bridge or a header service) is unreachable or overloaded | the gateway's `headers` setting; its log |
 | A new version is not served | the owner has not anchored it, or the token is not mined yet | `bstore anchor` on the owner's side |
 | The deny list has no effect | the file is not the one in `deny_file`, or an entry's value has quotes | the start line; the entry format |
-| The gateway does not start: "a facade, a provider or a local provider is required" | a reading gateway still needs one | set `providers` ([roadmap.md](roadmap.md)) |
+| The gateway does not start: "a facade, a provider or a local provider is required" | the gateway is not `read_only` and names none | set `read_only` on a gateway that only reads (bstore 0.37.0 and later), or `providers` |

@@ -17,6 +17,7 @@ What a reader gets from `bweb` for each request. Settings are in
 | `/.well-known/bweb/health`, on any host | `200 ok`, `Cache-Control: no-store`: the server answers. It does not say a site is whole |
 | `POST /.well-known/bweb/settle`, on any host, on a node that advertises | a race's remittance ([spec.md](spec.md) section 7, [configuration.md](configuration.md#what-a-serving-node-does)) |
 | `GET /.well-known/bweb/terms`, on any host, on a node that advertises | the node's own hosting terms ([configuration.md](configuration.md#the-nodes-own-terms)) |
+| `GET /.well-known/bweb/operator` and `POST /.well-known/bweb/report`, on any host, on a node with an `operator` block | the operator's abuse contact, and a signed abuse report ([configuration.md](configuration.md#the-abuse-desk)) |
 
 The `Host` header selects the site, compared without case and without a port.
 The path is cleaned before it becomes a key: no `.` or `..` segment reaches
@@ -57,7 +58,7 @@ a URL into what a report or a deny entry names
 
 | Answer | When | `Retry-After` |
 | --- | --- | --- |
-| `451` | the site, the object's closure root or its content hash is on the node's deny list | |
+| `451` | the site, its owner, the name asked for, the object's closure root or its content hash is on the node's deny list. With the operator's policy linked (`Link`, `rel="blocked-by"`) when the node names one | |
 | `404` | a missing key whose error document is itself on the deny list: a plain `404`, the document is not served | |
 | `503` | the gateway sheds load, no host proves the key now, no provider serves the bytes, or `bweb`'s own read slots stayed full past `read_wait_ms` | `1` |
 | `503` | the gateway refused the object (it failed its checks), refused the request (a wrong key, `403`), answered anything else unexpected, or did not answer | `5` |
