@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-06
+
 ### Added
 
 - `bweb whois URL`: what is known of a URL a node serves. From the node,
@@ -20,6 +22,12 @@ until 1.0, a minor release may change the configuration.
 - A site's header rules could set `Bweb-Site`, and so make its pages name
   another site to whoever reported them. A rule never sets a `Bweb-` header
   now.
+
+### Changed
+
+- go-sdk v1.7.11 (was v1.7.9), bcommon v0.41.0, borg v0.9.1, bstore
+  v0.40.1. The SDK now refuses a merkle path that lists one offset twice in
+  a level when it reads a BEEF, and checks BRC-103 sessions more strictly.
 
 ## 0.10.1 - 2026-11-28
 
