@@ -19,6 +19,8 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
 	"github.com/lightwebinc/bcommon/bwallet"
+	"github.com/lightwebinc/bcommon/funding"
+	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/testchain"
 	"github.com/lightwebinc/bstore/storerec"
@@ -719,9 +721,37 @@ func TestRaceRefusedAndReclaimResumes(t *testing.T) {
 	defer func() { x.h.Close() }()
 	a := r.node(r.serve(&server{objs: x.st.objs}), x.site)
 	a.advertise(t, x.site)
-	other := strings.Repeat("cd", 32)
-	spendsHosting := func(sats uint64) func(tx *transaction.Transaction) bool {
-		return func(tx *transaction.Transaction) bool { return len(tx.Inputs) == 2 && tx.Outputs[0].Satoshis == sats }
+	// reclaimOf matches the reclaim of a race: the hosting output alone in,
+	// paying its own fee.
+	reclaimOf := func(id string) func(tx *transaction.Transaction) bool {
+		return func(tx *transaction.Transaction) bool {
+			return len(tx.Inputs) == 1 && tx.Inputs[0].SourceTXID.String() == id && tx.Inputs[0].SourceTxOutIndex == hostingVout
+		}
+	}
+	// elsewhere spends a race's hosting output with a transaction the race
+	// did not make, to another wallet, and mines it.
+	elsewhere := func(id string) string {
+		t.Helper()
+		rc, _ := x.rc.Race(id)
+		terms, err := funding.Rebuild(rc.Terms.RawHex, rc.Terms.BumpHex, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lock, err := a.h.Wallet.Signer().FundScript()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := x.h.Wallet
+		tx, err := mint.Spend([]mint.Input{{Tx: terms, Vout: hostingVout, Unlocker: siterec.HostingDerivation.Unlocker(ctx, w, w.Originator)}},
+			nil, nil, lock, mint.DefaultFees)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.chain.Send(tx); err != nil {
+			t.Fatal(err)
+		}
+		r.chain.Mine()
+		return tx.TxID().String()
 	}
 
 	// leg takes the settlement leg down or brings it back, as a new
@@ -752,14 +782,22 @@ func TestRaceRefusedAndReclaimResumes(t *testing.T) {
 	if rc, _ := x.rc.Race(id); rc.Settlement == nil || rc.Settlement.Tx.Coin == nil {
 		t.Fatalf("with the leg down: %+v", rc)
 	}
-	r.chain.SpendElsewhere(id, hostingVout, other)
+	by := elsewhere(id)
 	leg(true)
-	if err := x.rc.Run(ctx, id, RunOptions{}); err == nil || !strings.Contains(err.Error(), "refused and is dropped") {
-		t.Fatalf("a refused settlement: %v (logs %v)", err, r.logs)
+	if err := x.rc.Run(ctx, id, RunOptions{}); err == nil || !strings.Contains(err.Error(), "spent by "+by) {
+		t.Fatalf("a settlement whose hosting output went elsewhere: %v (logs %v)", err, r.logs)
 	}
 	rc, _ := x.rc.Race(id)
-	if after, _ := x.h.Balance(); rc.Settlement != nil || rc.State != RaceOpen || after != coins {
-		t.Fatalf("after the refusal: %+v, wallet outputs %d, were %d", rc, after, coins)
+	if after, _ := x.h.Balance(); rc.Settlement != nil || rc.State != RaceSpent || !strings.Contains(rc.Note, by) || after != coins {
+		t.Fatalf("after the spend: %+v, wallet outputs %d, were %d", rc, after, coins)
+	}
+	// A spent race is done: it runs as nothing, is not reclaimed, and the
+	// site can race again.
+	if err := x.rc.Run(ctx, id, RunOptions{}); err != nil {
+		t.Fatalf("a spent race run again: %v", err)
+	}
+	if err := x.rc.Reclaim(ctx, id); err == nil || !strings.Contains(err.Error(), "spent by") {
+		t.Fatalf("a spent race reclaimed: %v", err)
 	}
 	r.unspent(x.h)
 	x.p.Wait = 5 * time.Second
@@ -767,24 +805,23 @@ func TestRaceRefusedAndReclaimResumes(t *testing.T) {
 	// A reclaim held: recorded, resumed by a new process, and the race
 	// not run meanwhile.
 	id2, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4200, T: 1, K: 1, Term: 3600, Deadline: 2, CheckC: 3, FirstByte: 5000})
-	if err == nil {
-		t.Fatalf("a second open race for the site: %s", id2)
-	}
-	x.rc.rf.Races[id].State = RaceClosed
-	if id2, err = x.rc.Open(ctx, x.site, Offer{Satoshis: 4200, T: 1, K: 1, Term: 3600, Deadline: 2, CheckC: 3, FirstByte: 5000}); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.chain.Generate(3, "mfWxJ45yp2SFn7UciZyNpvDKrzbhyfKrY8"); err != nil {
 		t.Fatal(err)
 	}
-	r.chain.SetHoldIf(spendsHosting(4200))
+	r.chain.SetHoldIf(reclaimOf(id2))
 	x.p.Wait = 300 * time.Millisecond
+	held, _ := x.h.Balance()
 	if err := x.rc.Reclaim(ctx, id2); err == nil || !strings.Contains(err.Error(), "not mined yet") {
 		t.Fatalf("with the reclaim held: %v (logs %v)", err, r.logs)
 	}
 	rc2, _ := x.rc.Race(id2)
-	if rc2.Reclaim == nil || rc2.Reclaim.Coin == nil || rc2.State != RaceOpen {
-		t.Fatalf("with the reclaim held: %+v", rc2)
+	// The hosting output pays its own fee: no wallet coin waits on the
+	// reclaim's block.
+	if now, _ := x.h.Balance(); rc2.Reclaim == nil || rc2.Reclaim.Coin != nil || rc2.State != RaceOpen || now != held {
+		t.Fatalf("with the reclaim held: %+v, wallet outputs %d, were %d", rc2, now, held)
 	}
 	first := rc2.Reclaim.Txid
 	x.rc.rf.Races[id2].Deadline = 10000 // a run would otherwise say lapsed first
@@ -801,9 +838,12 @@ func TestRaceRefusedAndReclaimResumes(t *testing.T) {
 	if rc2.State != RaceReclaimed || rc2.Reclaim.Txid != first || rc2.Reclaim.Coin != nil {
 		t.Fatalf("resumed: %+v", rc2)
 	}
+	if rtx, _ := transaction.NewTransactionFromHex(rc2.Reclaim.RawHex); len(rtx.Inputs) != 1 || len(rtx.Outputs) != 1 || rtx.Outputs[0].Satoshis >= 4200 || rtx.Outputs[0].Satoshis < 4000 {
+		t.Fatalf("the reclaim is not the hosting output to one output, less its fee: %d in, %d out", len(rtx.Inputs), len(rtx.Outputs))
+	}
 	r.unspent(x.h)
 
-	// A reclaim refused: dropped, its coin back.
+	// A reclaim whose hosting output went elsewhere: dropped, the race spent.
 	id3, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4300, T: 1, K: 1, Term: 3600, Deadline: 2, CheckC: 3, FirstByte: 5000})
 	if err != nil {
 		t.Fatal(err)
@@ -816,14 +856,88 @@ func TestRaceRefusedAndReclaimResumes(t *testing.T) {
 	if err := x.rc.Reclaim(ctx, id3); err == nil || !strings.Contains(err.Error(), "not mined yet") {
 		t.Fatalf("with the leg down: %v", err)
 	}
-	r.chain.SpendElsewhere(id3, hostingVout, other)
+	by3 := elsewhere(id3)
 	leg(true)
-	if err := x.rc.Reclaim(ctx, id3); err == nil || !strings.Contains(err.Error(), "refused and is dropped") {
-		t.Fatalf("a refused reclaim: %v (logs %v)", err, r.logs)
+	if err := x.rc.Reclaim(ctx, id3); err == nil || !strings.Contains(err.Error(), "spent by "+by3) {
+		t.Fatalf("a reclaim whose hosting output went elsewhere: %v (logs %v)", err, r.logs)
 	}
 	rc3, _ := x.rc.Race(id3)
-	if after, _ := x.h.Balance(); rc3.Reclaim != nil || after != coins {
-		t.Fatalf("after the refusal: %+v, wallet outputs %d, were %d", rc3.Reclaim, after, coins)
+	if after, _ := x.h.Balance(); rc3.Reclaim != nil || rc3.State != RaceSpent || after != coins {
+		t.Fatalf("after the spend: %+v, wallet outputs %d, were %d", rc3, after, coins)
+	}
+	r.unspent(x.h)
+}
+
+// A settlement that mined under another id (the same outpoints spent, the
+// same outputs made, other unlocking bytes) is this race's settlement: the
+// race ends settled under the id that mined, and its servers get their
+// remittances. Before, the recorded id read as refused, the race stayed
+// open, and nobody was told.
+func TestRaceAdoptsAReencodedSettlement(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	x := r.racing()
+	defer func() { x.h.Close() }()
+	var la logs
+	a := r.paidNode(&server{objs: x.st.objs}, &la, x.site)
+	a.advertise(t, x.site)
+	good := x.cfg.Settle
+	leg := func(up bool) {
+		x.cfg.Settle = "arcade:http://127.0.0.1:1"
+		if up {
+			x.cfg.Settle = good
+		}
+		x.reopen()
+		x.rc.Outcomes = false
+		x.p.Wait = 300 * time.Millisecond
+	}
+	id, err := x.rc.Open(ctx, x.site, Offer{Satoshis: 4100, T: 1, K: 1, Term: 3600, Deadline: 60, CheckC: 3, FirstByte: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leg(false)
+	if err := x.rc.Run(ctx, id, RunOptions{}); err == nil || !strings.Contains(err.Error(), "not mined yet") {
+		t.Fatalf("with the leg down: %v (logs %v)", err, r.logs)
+	}
+	rc, _ := x.rc.Race(id)
+	built := rc.Settlement.Tx.Txid
+	// The settlement as built mines, by another hand; what the publisher
+	// holds on record is the same transaction under other unlocking bytes,
+	// so under another id, as after a re-encoding.
+	tx, err := x.rc.rebuild(ctx, rc.Settlement.Tx, rc.Terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.chain.Send(tx); err != nil {
+		t.Fatal(err)
+	}
+	r.chain.Mine()
+	other, _ := transaction.NewTransactionFromHex(rc.Settlement.Tx.RawHex)
+	us := append(*other.Inputs[1].UnlockingScript, 0x61)
+	other.Inputs[1].UnlockingScript = &us
+	rec := x.rc.rf.Races[id].Settlement.Tx
+	rec.Txid, rec.RawHex = other.TxID().String(), hex.EncodeToString(other.Bytes())
+	if rec.Txid == built {
+		t.Fatal("the re-encoding kept its id")
+	}
+	if err := x.rc.saveRaces(); err != nil {
+		t.Fatal(err)
+	}
+	_, before := a.h.Balance()
+	leg(true)
+	x.p.Wait = 5 * time.Second
+	if err := x.rc.Run(ctx, id, RunOptions{}); err != nil {
+		t.Fatalf("the run that finds it mined under another id: %v (logs %v)", err, r.logs)
+	}
+	rc, _ = x.rc.Race(id)
+	if rc.State != RaceSettled || rc.Settlement == nil || rc.Settlement.Tx.Txid != built || rc.Settlement.Tx.BumpHex == "" || rc.Settlement.Tx.Coin != nil {
+		t.Fatalf("adopted: %+v %+v", rc, rc.Settlement)
+	}
+	if py := rc.Settlement.Payees[0]; !py.Remitted || py.Vout != 0 {
+		t.Fatalf("the server was not remitted: %+v (node logs %s)", py, la.String())
+	}
+	if _, after := a.h.Balance(); after != before+4100 {
+		t.Fatalf("the server's balance %d, was %d", after, before)
 	}
 	r.unspent(x.h)
 }

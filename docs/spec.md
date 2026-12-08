@@ -208,8 +208,9 @@ key id `outcome`.
 
 ## 7. The race
 
-bstore's race, applied to serving. The arithmetic is bstore's
-`storerec.Rank`, `TieKey`, `Payouts` and `Settle`, unchanged; the client is
+bstore's race, applied to serving. The arithmetic is the one bstore's
+hold race runs, bcommon `race.Rank`, `TieKey`, `Payouts` and `Settle`
+(bstore's `storerec` names the same functions), unchanged; the client is
 `bweb race` ([configuration.md](configuration.md)).
 
 **The commitment.** A race is bound to `C`:
@@ -298,9 +299,19 @@ the race with at least `t`, one transaction spends the hosting output:
 | Part | Rule |
 | --- | --- |
 | Paid | the first `K` that passed, in rank order, whose latest advertisement is unspent by the chain's own word; a canceled one is dropped and the ranks below move up; nothing is paid unless at least `t` remain. A server is paid for having passed once: one that passed in an earlier run of the client is not read again at settlement, only checked to be still advertised |
-| Amounts | `storerec.Payouts(satoshis, ranks paid)`: weights `sqrt(k - i + 1)`, the remainder to rank 1, summing to the hosting output exactly |
+| Amounts | `race.Payouts(satoshis, ranks paid)`: weights `sqrt(k - i + 1)`, the remainder to rank 1, summing to the hosting output exactly |
 | Each output | P2PKH to the key BRC-29 derives for the host under the publisher's key (`owner`): derivation prefix `base64(C)`, suffix `base64(uint16be(rank))` |
-| Fee | from another input of the publisher's |
+| Fee | from another input of the publisher's; its change, when at or above the dust threshold, is the last output |
+| Layout | the hosting output is input 0; the output of the `i`-th paid rank is output `i - 1` |
+
+Before it builds a settlement the client asks the chain whether the hosting
+output is unspent, and builds on nothing else. A settlement is recorded
+before it is sent. One that mines under another id (the same outpoints
+spent in the same order, the same outputs made, other unlocking bytes) is
+the race's settlement all the same: the client takes the id that mined as
+the one it sent, and remits from it. A hosting output spent by any other
+transaction the race did not make ends the race as **spent**: nothing is
+left to pay from or to reclaim, and the site may race again.
 
 **Remittance.** Once the settlement has mined, the publisher's client sends
 each payee a BRC-29 remittance, unicast, never on the plane: a `POST` to
@@ -367,13 +378,16 @@ its own decision to advertise. A node that advertises by its terms does so
 only while an open race of the site's owner meets them: the terms at least
 `minDepth` blocks deep under its own headers, the site no larger than
 `largestSite` bytes as its own store lists it, and the race's lowest paid
-rank (`storerec.Payouts(satoshis, K)` at rank `K`) at least its price, the
+rank (`race.Payouts(satoshis, K)` at rank `K`) at least its price, the
 larger of `minimum` and `perGiBDay` for each GiB of the site and day of the
 term, rounded up. A challenge is reads, which a node answers as it answers
 any reader, so the terms name no count of free samples.
 
 **Reclaim.** A hosting output not spent by a settlement may be spent back
-by its owner once `deadline` blocks have passed since it mined. Nothing on
+by its owner once `deadline` blocks have passed since it mined. The reclaim
+is one input, the hosting output, and one output: the hosting output pays
+its own fee, and only one too small for its fee takes another input of the
+publisher's. Nothing on
 the chain enforces the deadline: the hosting output is an honor escrow, as
 bstore's hold output is, and a publisher that reclaims early is seen to.
 

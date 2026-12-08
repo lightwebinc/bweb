@@ -5,6 +5,39 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-08
+
+### Changed
+
+- bcommon v0.48.0 (was v0.46.1) and bstore v0.46.0 (was v0.45.0). The race's
+  arithmetic, a node's check of a remittance and of a spend of the hosting
+  output, and the publisher's settlement and reclaim transactions are
+  bcommon's `race` package, which bstore's hold race runs too. Nothing on
+  the wire changes, and no payee output: index, value and script of every
+  payout are as before, and the settle route answers as before.
+- `bweb race reclaim`: the hosting output pays its own fee, in a transaction
+  of one input and one output, where a wallet coin paid it and waited on
+  the reclaim's block. A hosting output too small for its fee still takes a
+  coin.
+- `bweb race run` asks the chain whether the hosting output is unspent
+  before it builds a settlement.
+- A node reads the transaction that spends a hosting output with bcommon's
+  bounded parser.
+
+### Added
+
+- The race state `spent`: the hosting output was spent by a transaction the
+  race did not make. The race is over, nothing is reclaimed, and the site
+  may race again. Before, the settlement or the reclaim was dropped as
+  refused and the race stayed open.
+
+### Fixed
+
+- A settlement that mined under another id (re-encoded: the same outpoints
+  spent, the same outputs made) is adopted as the race's settlement, and
+  its servers are remitted. Before, the recorded id read as refused, the
+  race stayed open, and its servers were paid only by their own scan.
+
 ## 0.15.0 - 2026-12-08
 
 ### Added
