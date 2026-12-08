@@ -5,8 +5,11 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-08
+
 ### Changed
 
+- bcommon v0.46.1 (was v0.45.0).
 - CI runs the quickstart end to end on every change, as the other
   applications' do.
 
