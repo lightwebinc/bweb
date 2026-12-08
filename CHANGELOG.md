@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-08
+
 ### Added
 
 - A replayer for site topics. The host module's lookup service repairs a
