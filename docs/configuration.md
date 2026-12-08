@@ -547,6 +547,14 @@ site:spam_qzkxwlrmbn
 sha256:87610e722b958af4eaf2c697a4b2088ec51c6a52e9b626852410ea1492e8b255
 ```
 
+The file is the host's deny file: a storage provider and a zone renderer on
+the same host read it too, and their own kinds (`origin:`, `domain:`) are
+passed over here. A `key:` line is an `owner:` line by its other name, and
+refuses the same sites. A line that is not an entry of any kind
+refuses nothing, and is logged with its line number (`bweb: deny list: line
+7: ...`) each time the file is read; every other line applies. An `owner:`
+value must be a compressed public key.
+
 The file is re-read when it changes; no restart. It must exist at start. A
 list that cannot be read later leaves the last one in force, and an error page that is on the list is not
 served either. Working with it: [operations.md](operations.md#5-the-deny-list).

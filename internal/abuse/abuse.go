@@ -19,6 +19,7 @@ import (
 	"time"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/lightwebinc/bcommon/denylist"
 )
 
 // Kinds are the targets a report or a deny entry names, as the deny list
@@ -144,10 +145,7 @@ func ParseEntry(e string) (kind, value string, err error) {
 }
 
 // Hashed is the h: form of an entry.
-func Hashed(kind, value string) string {
-	h := sha256.Sum256([]byte(kind + ":" + strings.ToLower(value)))
-	return "h:" + hex.EncodeToString(h[:])
-}
+func Hashed(kind, value string) string { return denylist.Hashed(kind, value) }
 
 func contains(a []string, s string) bool {
 	for _, x := range a {

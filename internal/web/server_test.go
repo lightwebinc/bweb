@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -361,5 +362,28 @@ func TestNodeHeaders(t *testing.T) {
 	}
 	if w := get(s, "GET", "one.example", "/nope"); w.Code != 404 || w.Header().Get("Bweb-Root") != "" || w.Header().Get("Bweb-Site") != "site_one" {
 		t.Fatalf("the error document: %d root %q", w.Code, w.Header().Get("Bweb-Root"))
+	}
+}
+
+// A line of the deny list that is not an entry refuses nothing, and the
+// operator is told, once for each time the file is read.
+func TestDenyListProblemsAreLogged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deny")
+	if err := os.WriteFile(path, []byte("site:docs\nsight:docs\nowner:1234\ndomain:example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := OpenDeny(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	s := &Server{deny: d, logf: func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }}
+	s.refreshDeny()
+	s.refreshDeny()
+	if len(logged) != 2 || !strings.Contains(logged[0], "line 2") || !strings.Contains(logged[1], "line 3") {
+		t.Fatalf("logged %q, want lines 2 and 3 once", logged)
+	}
+	if !d.Has("site", "docs") || d.Has("domain", "example.com") {
+		t.Fatal("the entries that are the web node's apply, and another reader's are passed over")
 	}
 }
