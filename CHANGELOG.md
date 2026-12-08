@@ -5,6 +5,16 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Changed
+
+- The deny list is read by bcommon's `denylist`, the one parser the storage
+  provider and the zone renderer use too. A line that is not an entry was
+  kept as text that could match nothing, in silence; it is now logged with
+  its line number each time the file is read. An `owner:` value must be a
+  compressed public key on the curve; a `key:` line, the zone renderer's
+  name for the same entry, refuses what an `owner:` line does; and the kinds
+  of the other readers of the file (`origin:`, `domain:`) are passed over.
+
 ## 0.13.0 - 2026-12-08
 
 ### Changed

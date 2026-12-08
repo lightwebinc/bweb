@@ -37,7 +37,9 @@ type Server struct {
 	sites atomic.Pointer[map[string]*Site] // by host
 	store Store
 	deny  *Deny
-	logf  func(string, ...any)
+	// denyGen is the load of the deny list whose problems were logged.
+	denyGen atomic.Uint64
+	logf    func(string, ...any)
 	// Policy is the operator's policy URL, named in every refusal
 	// (Link rel="blocked-by", RFC 7725).
 	Policy string
@@ -72,9 +74,24 @@ func (o *oncePerSecond) allow(now time.Time) int {
 	return n
 }
 
+// refreshDeny reads the deny list again when it changed, and logs once a
+// load the lines of it that are not entries: a mistyped refusal refuses
+// nothing, and the operator is told.
+func (s *Server) refreshDeny() {
+	s.deny.Refresh()
+	g := s.deny.Generation()
+	if s.denyGen.Swap(g) == g {
+		return
+	}
+	for _, p := range s.deny.Report() {
+		s.logf("bweb: deny list: %s", p)
+	}
+}
+
 // NewServer is a server for the sites of c, reading from store.
 func NewServer(c *Config, store Store, deny *Deny) *Server {
 	s := &Server{store: store, deny: deny, logf: log.Printf}
+	s.refreshDeny()
 	var static []*Site
 	for i := range c.Sites {
 		if c.Sites[i].Bucket != "" {
@@ -158,8 +175,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 		return "none"
 	}
 	w.Header().Set("Bweb-Site", site.ID)
-	s.deny.refresh()
-	if by := s.deny.Refuses(site, hostOf(r.Host)); by != "" {
+	s.refreshDeny()
+	if by := refuses(s.deny, site, hostOf(r.Host)); by != "" {
 		s.unavailable(w, by)
 		return site.ID
 	}

@@ -152,13 +152,13 @@ func TestDenyOwnerAndHashed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if by := d.Refuses(&Site{ID: "site_a", Owner: owner}, "a.example"); by != "owner" {
+	if by := refuses(d, &Site{ID: "site_a", Owner: owner}, "a.example"); by != "owner" {
 		t.Fatalf("owner: %q", by)
 	}
-	if by := d.Refuses(&Site{ID: "site_x"}, "x.example"); by != "site" {
+	if by := refuses(d, &Site{ID: "site_x"}, "x.example"); by != "site" {
 		t.Fatalf("hashed site: %q", by)
 	}
-	if by := d.Refuses(&Site{ID: "site_b", Owner: "03" + strings.Repeat("cd", 32)}, "b.example"); by != "" {
+	if by := refuses(d, &Site{ID: "site_b", Owner: "03" + strings.Repeat("cd", 32)}, "b.example"); by != "" {
 		t.Fatalf("refused what is not listed: %q", by)
 	}
 }

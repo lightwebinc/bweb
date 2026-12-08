@@ -16,8 +16,8 @@ github.com/klauspost/cpuid/v2 v2.2.9 h1:66ze0taIn2H33fBvCkXuv9BmCwDfafmiIVpKV9kK
 github.com/klauspost/cpuid/v2 v2.2.9/go.mod h1:rqkxqrZ1EhYM9G+hXH7YdowN5R5RGN6NK4QwQ3WMXF8=
 github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
-github.com/lightwebinc/bcommon v0.44.0 h1:3dGAWkkjg9POmSynx7q7pktnnAIJ5LjY9K5YfppG8w0=
-github.com/lightwebinc/bcommon v0.44.0/go.mod h1:yAJo9Ad9sCQH/e3sgNYaGtjo0hmSiO2c2EITvLB5W9w=
+github.com/lightwebinc/bcommon v0.45.0 h1:/Cz9Xpa3wNcTYJbcHD/+w6vFYcZ6SsjCZ9uBN9qzah4=
+github.com/lightwebinc/bcommon v0.45.0/go.mod h1:yAJo9Ad9sCQH/e3sgNYaGtjo0hmSiO2c2EITvLB5W9w=
 github.com/lightwebinc/borg v0.10.0 h1:ii5BDNEp9lFmMkSZcV7LvPfuDINVnnZF1zPNAWn1CaY=
 github.com/lightwebinc/borg v0.10.0/go.mod h1:H55Xnemr6MHS/guSGiE+W7hzDXueZ06zzEX1AE6sPWw=
 github.com/lightwebinc/bstore v0.44.0 h1:z9OZ5N2EvPMGlYKDiV6FtcBIVG1FNoousWCx3WwBhW8=
