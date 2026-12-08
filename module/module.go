@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,19 +68,11 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("BWEB_SITES: %d sites, at most %d", len(c.Sites), MaxSites)
 	}
 	sort.Slice(c.Sites, func(i, j int) bool { return string(c.Sites[i][:]) < string(c.Sites[j][:]) })
-	own := strings.TrimSpace(getenv("BWEB_HEADERS_URL"))
-	host := strings.TrimSpace(getenv("OVERLAY_CHAIN_TRACKER_URL"))
-	switch {
-	case own != "":
-		if !httpURL(own) {
-			return nil, fmt.Errorf("BWEB_HEADERS_URL: %q is not an http or https URL", own)
-		}
-		c.HeadersURL = own
-	case httpURL(host):
-		c.HeadersURL = host
-	default:
-		return nil, errors.New("BWEB_HEADERS_URL is required: a native header source (/v1/root/<height>, /v1/tip) that proofs are checked against")
+	src, err := headers.ModuleSource(getenv, "BWEB_HEADERS_URL")
+	if err != nil {
+		return nil, err
 	}
+	c.HeadersURL = src
 	if v := strings.TrimSpace(getenv("BWEB_MAX_BEEF")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < siterec.DefaultMaxBEEF {
@@ -90,11 +81,6 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 		c.MaxBEEF = n
 	}
 	return c, nil
-}
-
-func httpURL(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // CheckNoSync refuses OVERLAY_SYNC_PEERS naming a bweb topic: a site token

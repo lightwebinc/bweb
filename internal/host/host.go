@@ -14,7 +14,7 @@ import (
 	"syscall"
 
 	"github.com/lightwebinc/bcommon/bwallet"
-	"github.com/lightwebinc/bstore/chaincfg"
+	"github.com/lightwebinc/bcommon/chaincfg"
 
 	"github.com/lightwebinc/bweb/internal/web"
 	"github.com/lightwebinc/bweb/siterec"

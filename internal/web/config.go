@@ -16,8 +16,8 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
+	"github.com/lightwebinc/bcommon/chaincfg"
 	"github.com/lightwebinc/bcommon/feepolicy"
-	"github.com/lightwebinc/bstore/chaincfg"
 
 	"github.com/lightwebinc/bweb/siterec"
 )
