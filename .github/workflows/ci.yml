@@ -14,7 +14,6 @@ permissions:
 
 jobs:
   go:
-    # A private repository: the self-hosted pool, as the other private apps.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,8 +49,20 @@ jobs:
           docker run --rm --entrypoint /usr/local/bin/bweb bweb-ci:ci -version
           docker image rm bweb-ci:ci
 
-  # golangci-lint with .golangci.yml. Full history: the config reports only
-  # findings newer than its baseline commit.
+  # docs/quickstart.md, run end to end: bstore's sandbox at the release the
+  # script names, the sample site put with the AWS CLI, and bweb built from
+  # this checkout serving it, beside the gateway and then with it inside.
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: quickstart
+        run: examples/quickstart/quickstart.sh
+
+  # golangci-lint with .golangci.yml.
   lint:
     name: golangci-lint
     runs-on: ubuntu-latest
@@ -59,7 +70,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"

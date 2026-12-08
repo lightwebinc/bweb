@@ -7,6 +7,9 @@ until 1.0, a minor release may change the configuration.
 
 ### Changed
 
+- CI runs the quickstart end to end on every change, as the other
+  applications' do.
+
 - The deny list is read by bcommon's `denylist`, the one parser the storage
   provider and the zone renderer use too. A line that is not an entry was
   kept as text that could match nothing, in silence; it is now logged with
