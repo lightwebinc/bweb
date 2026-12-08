@@ -199,7 +199,7 @@ func (r *Records) Poll(ctx context.Context) {
 		if site != nil && err == nil {
 			noBucket = r.addBucket(w.hex, results[i].bucket)
 		}
-		state := "served"
+		var state string
 		switch {
 		case noBucket != "":
 			w.site, state = nil, "not served: "+noBucket

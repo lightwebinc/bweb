@@ -113,7 +113,7 @@ func (b *gatewayBody) Read(p []byte) (int, error) {
 
 func (b *gatewayBody) Close() error {
 	if b.pr != nil {
-		b.pr.Close()
+		_ = b.pr.Close()
 		<-b.done
 	}
 	return b.a.Close()

@@ -254,18 +254,18 @@ func TestRemittanceRefused(t *testing.T) {
 	if err != nil || res.StatusCode != http.StatusMethodNotAllowed || res.Header.Get("Allow") != "POST" {
 		t.Fatalf("GET: %v %v", res, err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	big := bytes.Repeat([]byte("a"), MaxRemittance+1)
 	res, err = http.Post(p1.URL+web.SettlePath, "application/json", bytes.NewReader(big))
 	if err != nil || res.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("a body past the bound: %v %v", res, err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	res, err = http.Post(p1.URL+web.SettlePath, "application/json", strings.NewReader("[1,2]"))
 	if err != nil || res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("not a remittance: %v %v", res, err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	// The remittance itself, after all of them.
 	code, msg, err := postRemittance(ctx, client, p1.URL, &good)
 	if err != nil || code != http.StatusOK {
@@ -385,7 +385,7 @@ func TestRemitLimit(t *testing.T) {
 		if err != nil || res.StatusCode != http.StatusBadRequest {
 			t.Fatalf("not a remittance: %v %v", res, err)
 		}
-		res.Body.Close()
+		_ = res.Body.Close()
 	}
 	client := challenge.NewClient(true)
 	// The race's own remittance took one place.

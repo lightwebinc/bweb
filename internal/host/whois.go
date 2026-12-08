@@ -90,7 +90,7 @@ func LookupURL(ctx context.Context, client *http.Client, engine, raw string) (*W
 	if err != nil {
 		w.Notes = append(w.Notes, "the node did not answer: "+err.Error())
 	} else {
-		res.Body.Close()
+		_ = res.Body.Close()
 		w.Status = res.StatusCode
 		if site := strings.ToLower(res.Header.Get("Bweb-Site")); isHex32(site) {
 			w.Site = site

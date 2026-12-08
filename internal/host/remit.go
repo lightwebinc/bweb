@@ -718,7 +718,7 @@ func postRemittance(ctx context.Context, client *http.Client, base string, rm *R
 	if err != nil {
 		return 0, "", err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 	var ans struct {
 		Error       string `json:"error"`

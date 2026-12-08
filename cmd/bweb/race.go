@@ -46,7 +46,7 @@ the publisher's own bstore gateway, which a challenge reads the site's content f
 // raceCmd runs bweb race.
 func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 2 || args[1] == "help" || args[1] == "-h" {
-		fmt.Fprintln(out, raceUsage)
+		_, _ = fmt.Fprintln(out, raceUsage)
 		return nil
 	}
 	cmd := args[1]
@@ -113,7 +113,7 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 		}
 		id, err := r.Open(ctx, *site, host.Offer{Satoshis: *sats, T: *t, K: *k, Term: *term, Deadline: *deadline, CheckC: *checks, FirstByte: *firstByte})
 		if id != "" {
-			fmt.Fprintln(out, "race", id)
+			_, _ = fmt.Fprintln(out, "race", id)
 		}
 		return err
 	case "run":
@@ -140,7 +140,7 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 			if *site != "" && rc.Site != *site {
 				continue
 			}
-			fmt.Fprintf(out, "%s site %s %s: %d satoshis, %d of K = %d passed\n", id, rc.Site, rc.State, rc.Satoshis, rc.PassedCount(), rc.K)
+			_, _ = fmt.Fprintf(out, "%s site %s %s: %d satoshis, %d of K = %d passed\n", id, rc.Site, rc.State, rc.Satoshis, rc.PassedCount(), rc.K)
 		}
 		return nil
 	}
@@ -188,7 +188,7 @@ func openRacer(ctx context.Context, cfg *web.Config, outcomes bool, out io.Write
 		h.Close()
 		return nil, nil, err
 	}
-	p.Logf = func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
+	p.Logf = func(f string, a ...any) { _, _ = fmt.Fprintf(out, f+"\n", a...) }
 	store, err := web.NewS3Store(cfg.Store)
 	if err != nil {
 		h.Close()
@@ -233,7 +233,7 @@ func auditCmd(ctx context.Context, cfg *web.Config, race, site string, every tim
 		done()
 		switch {
 		case errors.Is(err, host.ErrTermOver):
-			fmt.Fprintf(out, "race %s: %v\n", id, err)
+			_, _ = fmt.Fprintf(out, "race %s: %v\n", id, err)
 			return nil
 		case err != nil && (every == 0 || errors.Is(err, host.ErrNotAudited) || ctx.Err() != nil):
 			return err
@@ -241,7 +241,7 @@ func auditCmd(ctx context.Context, cfg *web.Config, race, site string, every tim
 			if failures++; failures >= 5 {
 				return fmt.Errorf("race %s: five audit rounds in a row failed, the last: %w", id, err)
 			}
-			fmt.Fprintf(out, "race %s: audit: %v\n", id, err)
+			_, _ = fmt.Fprintf(out, "race %s: audit: %v\n", id, err)
 		case every == 0:
 			return nil
 		default:

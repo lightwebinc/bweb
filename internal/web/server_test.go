@@ -213,7 +213,7 @@ func TestSignShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Body.Close()
+	defer func() { _ = a.Body.Close() }()
 	if got.RequestURI != "/my-bucket/a%20b/%C3%A9.txt" {
 		t.Errorf("request path %q", got.RequestURI)
 	}
@@ -270,8 +270,8 @@ func TestStoreSlots(t *testing.T) {
 	if _, err := st.Read(ctx, "b", "three", false, nil); err != ErrBusy {
 		t.Fatalf("a third read with two slots: %v", err)
 	}
-	a1.Body.Close()
-	a1.Body.Close() // twice gives back one slot, not two
+	_ = a1.Body.Close()
+	_ = a1.Body.Close() // twice gives back one slot, not two
 	a3, err := st.Read(ctx, "b", "three", false, nil)
 	if err != nil {
 		t.Fatalf("after a body was closed: %v", err)
@@ -279,8 +279,8 @@ func TestStoreSlots(t *testing.T) {
 	if _, err := st.Read(ctx, "b", "four", false, nil); err != ErrBusy {
 		t.Fatalf("closing one body twice freed two slots: %v", err)
 	}
-	a2.Body.Close()
-	a3.Body.Close()
+	_ = a2.Body.Close()
+	_ = a3.Body.Close()
 	// A read whose reader leaves gives its slot back.
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
 	defer cancel()
@@ -292,7 +292,7 @@ func TestStoreSlots(t *testing.T) {
 		if err != nil {
 			t.Fatalf("slot %d after a canceled read: %v", i, err)
 		}
-		defer a.Body.Close()
+		defer func() { _ = a.Body.Close() }()
 	}
 }
 
@@ -300,11 +300,11 @@ func TestStoreSlots(t *testing.T) {
 // sent once more.
 func TestStoreResendsOnce(t *testing.T) {
 	var n int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n++
 		if n == 1 {
 			c, _, _ := w.(http.Hijacker).Hijack()
-			c.Close()
+			_ = c.Close()
 			return
 		}
 		_, _ = w.Write([]byte("ok"))
@@ -318,7 +318,7 @@ func TestStoreResendsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a dropped connection was not retried: %v", err)
 	}
-	a.Body.Close()
+	_ = a.Body.Close()
 	if n != 2 {
 		t.Fatalf("%d request(s) sent", n)
 	}

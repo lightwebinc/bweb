@@ -36,7 +36,7 @@ func main() {
 		if drain {
 			n, _ = io.Copy(io.Discard, a.Body)
 		}
-		a.Body.Close()
+		_ = a.Body.Close()
 		if e := a.Header.Get("Etag"); e != "" && k == key {
 			etag = e
 		}

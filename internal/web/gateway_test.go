@@ -42,7 +42,7 @@ type bodyStore struct {
 	*limiter
 }
 
-func (s bodyStore) Read(ctx context.Context, _, key string, head bool, _ http.Header) (*Answer, error) {
+func (s bodyStore) Read(ctx context.Context, _, key string, _ bool, _ http.Header) (*Answer, error) {
 	return s.limited(ctx, func() (*Answer, error) {
 		if key != "index.html" {
 			return &Answer{Status: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
@@ -177,8 +177,8 @@ func TestSlotKeepsABodysWriter(t *testing.T) {
 	if _, ok := r.Body.(io.WriterTo); ok {
 		t.Fatal("a body that only reads was given a WriteTo")
 	}
-	w.Body.Close()
-	r.Body.Close()
+	_ = w.Body.Close()
+	_ = r.Body.Close()
 	if len(l.slots) != 0 {
 		t.Fatalf("%d slot(s) still held", len(l.slots))
 	}
@@ -196,12 +196,12 @@ func TestLimiterCountsGatewayReads(t *testing.T) {
 	if _, err := l.limited(context.Background(), func() (*Answer, error) { t.Fatal("read with no slot"); return nil, nil }); !errors.Is(err, ErrBusy) {
 		t.Fatalf("second read: %v, want busy", err)
 	}
-	a.Body.Close()
+	_ = a.Body.Close()
 	b, err := l.limited(context.Background(), func() (*Answer, error) {
 		return &Answer{Status: 200, Body: io.NopCloser(strings.NewReader("x"))}, nil
 	})
 	if err != nil {
 		t.Fatalf("after the slot came back: %v", err)
 	}
-	b.Body.Close()
+	_ = b.Body.Close()
 }
