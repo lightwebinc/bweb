@@ -16,7 +16,7 @@
 # first time (images and 100 blocks of a local chain).
 set -euo pipefail
 
-BSTORE_VERSION=${BSTORE_VERSION:-0.43.0}   # the bstore release the sandbox runs
+BSTORE_VERSION=${BSTORE_VERSION:-0.44.0}   # the bstore release the sandbox runs
 WEB_PORT=${WEB_PORT:-8480}                 # where bweb answers
 export BSTORE_S3_PORT=${BSTORE_S3_PORT:-9000}
 project=bweb-quickstart
@@ -182,7 +182,10 @@ docker run -d --name "$web" --network "${project}_default" -p "127.0.0.1:$WEB_PO
 	-v "$work/gateway.json:/etc/bstore/gateway.json:ro" -v "${project}_gateway:/var/lib/bstore-s3d" -v "${project}_certs:/certs:ro" \
 	bweb:quickstart >/dev/null
 for _ in $(seq 1 30); do curl -fsS -o /dev/null "$U/.well-known/bweb/health" 2>/dev/null && break; sleep 1; done
-docker logs "$web" 2>&1 | grep -q 'the gateway in this process' || die "bweb did not open the gateway itself"
+# Read from a file: under pipefail, grep -q leaving at its first match fails
+# the pipe when docker is still writing.
+docker logs "$web" >web.log 2>&1
+grep -q 'the gateway in this process' web.log || die "bweb did not open the gateway itself"
 ok "bweb on $U, the gateway in its own process"
 checks
 # store.gateway_s3: the same process still answers S3, for the publisher.

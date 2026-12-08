@@ -80,7 +80,7 @@ Releases are named `vX.Y.Z`; set `V` to the one you install.
 ### Binary and systemd
 
 ```bash
-V=0.12.0
+V=0.13.0
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/bweb_${V}_linux_amd64.tar.gz
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
