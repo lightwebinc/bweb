@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lightwebinc/bstore/chaincfg"
+	"github.com/lightwebinc/bcommon/chaincfg"
 )
 
 // CheckConfig is the loopback checker's settings (bweb check,
