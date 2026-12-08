@@ -7,12 +7,16 @@
 // | BWEB_HEADERS_URL          | a native header source proofs are checked against; else         |
 // |                           | OVERLAY_CHAIN_TRACKER_URL when it is an http or https URL        |
 // | BWEB_MAX_BEEF             | the BEEF bound, at least 262144 (the default)                    |
+// | BWEB_ASSET_URL            | optional: a node's asset API, the chain source a replay reads a |
+// |                           | site's chain tree from (replay.go)                               |
+// | BWEB_CHAIN                | optional, in its place: woc:main or woc:test, with BWEB_WOC_KEY  |
 package module
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +26,8 @@ import (
 
 	"github.com/lightwebinc/bcommon/headers"
 	bmodule "github.com/lightwebinc/bcommon/module"
+	"github.com/lightwebinc/bcommon/nodeapi"
+	"github.com/lightwebinc/bcommon/replay"
 
 	"github.com/lightwebinc/bweb/siterec"
 )
@@ -44,6 +50,25 @@ type Config struct {
 	Sites      [][32]byte
 	HeadersURL string
 	MaxBEEF    int
+	// AssetURL, or Chain ("main" or "test", WhatsOnChain) with WocKey, is
+	// the chain source a replay reads a site's chain tree from; none when
+	// both are empty.
+	AssetURL, Chain, WocKey string
+}
+
+// chainView is the configured chain source of a replay (the parent of a
+// site's first token, its chain tree, which no host keeps): the node's
+// asset API (BWEB_ASSET_URL), else WhatsOnChain (BWEB_CHAIN), else none.
+func chainView(c *Config) replay.TreeSource {
+	switch {
+	case c.AssetURL != "":
+		return &nodeapi.Asset{Base: c.AssetURL, Client: &http.Client{Timeout: 30 * time.Second}}
+	case c.Chain != "":
+		if woc, err := nodeapi.NewWoC(c.Chain, c.WocKey); err == nil {
+			return woc
+		}
+	}
+	return nil
 }
 
 // ParseConfig reads the configuration from getenv.
@@ -79,6 +104,22 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("BWEB_MAX_BEEF: %q is not a whole number of at least %d", v, siterec.DefaultMaxBEEF)
 		}
 		c.MaxBEEF = n
+	}
+	if v := strings.TrimSpace(getenv("BWEB_ASSET_URL")); v != "" {
+		if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") || strings.ContainsAny(v, " \t") {
+			return nil, fmt.Errorf("BWEB_ASSET_URL: %q is not an http(s) URL", v)
+		}
+		c.AssetURL = v
+	}
+	if v := strings.TrimSpace(getenv("BWEB_CHAIN")); v != "" {
+		if v != "woc:main" && v != "woc:test" {
+			return nil, fmt.Errorf("BWEB_CHAIN: %q is woc:main or woc:test", v)
+		}
+		if c.AssetURL != "" {
+			return nil, errors.New("BWEB_CHAIN and BWEB_ASSET_URL are both set; keep one")
+		}
+		c.Chain = strings.TrimPrefix(v, "woc:")
+		c.WocKey = strings.TrimSpace(getenv("BWEB_WOC_KEY"))
 	}
 	return c, nil
 }
@@ -125,6 +166,10 @@ func Mount(host bmodule.Host, c *Config, hdrs chaintracker.ChainTracker, now fun
 	}
 	ls := NewService(host, now)
 	ls.Tip = hdrs.CurrentHeight
+	ls.headers, ls.maxBEEF = hdrs, c.MaxBEEF
+	if src := chainView(c); src != nil {
+		ls.Trees = src
+	}
 	for _, site := range c.Sites {
 		t := siterec.Topic(site)
 		if other, dup := ls.topics[t]; dup {
@@ -149,7 +194,7 @@ func Mount(host bmodule.Host, c *Config, hdrs chaintracker.ChainTracker, now fun
 		topics[t] = tm
 	}
 	host.Log("bweb module mounted", map[string]any{"sites": len(c.Sites), "lookup": siterec.LookupService, "headers": headersLine,
-		"max_beef": c.MaxBEEF, "build": Build})
+		"max_beef": c.MaxBEEF, "replay_chain_source": ls.Trees != nil, "build": Build})
 	return &Mounted{Module: bmodule.Module{Topics: topics, Lookups: map[string]bmodule.LookupService{siterec.LookupService: ls}}, LS: ls, config: c}, nil
 }
 

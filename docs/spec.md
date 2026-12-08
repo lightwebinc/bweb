@@ -409,10 +409,42 @@ A host never synchronizes a bweb topic as unspent outputs: a site token is
 admitted only with its parent, which such a sync does not carry. A host
 takes a site's records as they are published, through interest.
 
+A host that missed records is repaired by ordered replay: the host module
+is a replayer (bcommon `module.Replayer`), which an overlay engine's
+catch-up calls for each peer it is configured with. It asks the peer's
+`ls_bweb` the questions of section 9 and answers what its own topic has not
+applied, in the order to submit it:
+
+1. The site's tokens, by seq (`tokens`). A host stores a token alone with
+   its proof, so the replayer assembles each token's BEEF: the token and its
+   parent, each with its minimal proof. The parent is the token at seq - 1,
+   read from the host's own storage, or taken from the peer's answer and
+   submitted first. When the peer's index no longer lists a predecessor (an
+   index is rebuilt from the unspent rows at startup), the replayer asks for
+   it by its outpoint (`token`), back to a token the host holds. The parent
+   of the first token is the site's chain tree, which no host keeps: it
+   comes from the chain source the module is configured with
+   (`BWEB_ASSET_URL`, a node's asset API, or `BWEB_CHAIN`, `woc:main` or
+   `woc:test` with `BWEB_WOC_KEY`).
+2. The open terms (`terms`), then the advertisements (`ads`), then the
+   outcomes (`outcomes`): a mined record alone with its own minimal proof,
+   an outcome as the peer answered it.
+
+Everything is held to the rules above before it is answered and is admitted
+through the host's ordinary path. A token whose parent cannot be had is
+counted as a gap and left out; the tokens above it are still answered, each
+with the parent the peer gave, since a token is admitted on its own bytes. A
+token the host did not admit stops what is built on it until the next walk.
+What no question answers is not replayed: a first token when no chain
+source serves its chain tree with a proof, terms that closed, an
+advertisement that was spent or expired, and what an answer leaves out past
+its 1,000 outputs. The publisher's `bweb site publish` still hands a host
+the latest token.
+
 ## 9. Lookup
 
 `ls_bweb` answers every site a host carries. A question is JSON:
-`{"kind": ..., "site": "<hex>", "host": "<name>", "ad": "<txid>.<vout>"}`.
+`{"kind": ..., "site": "<hex>", "host": "<name>", "ad": "<txid>.<vout>", "token": "<txid>.<vout>"}`.
 
 | Kind | Answer |
 | --- | --- |
@@ -423,6 +455,7 @@ takes a site's records as they are published, through interest.
 | `ads` | unspent advertisements for the site, not expired, by first sight |
 | `outcomes` | outcomes for the site, newest first; with `ad`, of that advertisement |
 | `ad-chain` | freeform: an advertisement's first in its renewals (`first`, `firstHeight`), its own block, whether it is spent and what renewed it |
+| `token` | the site's token at the outpoint `token`, spent or not: one the index holds, else one read through the host's own storage. It is how a replayer asks for a predecessor that `tokens` no longer lists after a restart |
 
 Every kind but `ad-chain` is answered as outputs the engine hydrates with
 their proofs, at most 1,000. A renewal is an advertisement of the same host

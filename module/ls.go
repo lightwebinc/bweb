@@ -17,10 +17,12 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 
 	"github.com/lightwebinc/bcommon/chaintoken"
 	bmodule "github.com/lightwebinc/bcommon/module"
 	"github.com/lightwebinc/bcommon/pushdrop"
+	"github.com/lightwebinc/bcommon/replay"
 
 	"github.com/lightwebinc/bweb/siterec"
 )
@@ -74,6 +76,15 @@ type Service struct {
 	// topic carries only a prefix of its site's id (siterec.TopicIDHex),
 	// so the full id comes from the sites the module mounts.
 	topics map[string][32]byte
+
+	// Trees is the chain source a replay reads a site's chain tree from,
+	// the parent of its first token, which no host keeps (replay.go); nil
+	// when the host has none.
+	Trees replay.TreeSource
+	// headers and maxBEEF are the topic managers', for a replay to hold
+	// what it assembles to the admission rules before it answers it.
+	headers chaintracker.ChainTracker
+	maxBEEF int
 
 	mu      sync.Mutex
 	rows    map[transaction.Outpoint]*row
@@ -393,13 +404,14 @@ func (s *Service) storedAd(ctx context.Context, op transaction.Outpoint, topic s
 }
 
 // Query is a question to ls_bweb, as JSON. Kind is one of the Kinds; Site
-// is a site id in lower-case hex; Host a host name; Ad an outpoint as
-// "<txid>.<vout>".
+// is a site id in lower-case hex; Host a host name; Ad and Token an
+// outpoint as "<txid>.<vout>".
 type Query struct {
-	Kind string `json:"kind"`
-	Site string `json:"site,omitempty"`
-	Host string `json:"host,omitempty"`
-	Ad   string `json:"ad,omitempty"`
+	Kind  string `json:"kind"`
+	Site  string `json:"site,omitempty"`
+	Host  string `json:"host,omitempty"`
+	Ad    string `json:"ad,omitempty"`
+	Token string `json:"token,omitempty"`
 }
 
 // The kinds of question.
@@ -411,10 +423,11 @@ const (
 	KindAds      = "ads"      // unspent advertisements for the site, not expired
 	KindOutcomes = "outcomes" // outcomes for the site, newest first; of one advertisement with Ad
 	KindAdChain  = "ad-chain" // freeform: an advertisement's first sight and renewal
+	KindToken    = "token"    // the site's token at the outpoint Token, spent or not
 )
 
 // Kinds lists every kind, for documentation and metrics.
-var Kinds = []string{KindSite, KindTokens, KindHost, KindTerms, KindAds, KindOutcomes, KindAdChain}
+var Kinds = []string{KindSite, KindTokens, KindHost, KindTerms, KindAds, KindOutcomes, KindAdChain, KindToken}
 
 // AdChain is the ad-chain answer: what a proof cannot show, the first
 // advertisement of a renewal chain (whose block ranks the chain in a race)
@@ -462,7 +475,7 @@ func (s *Service) Lookup(ctx context.Context, q *lookup.LookupQuestion) (*lookup
 	dec := json.NewDecoder(bytes.NewReader(q.Query))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&query); err != nil {
-		return nil, fmt.Errorf("ls_bweb: the query is not {kind, site, host, ad}: %w", err)
+		return nil, fmt.Errorf("ls_bweb: the query is not {kind, site, host, ad, token}: %w", err)
 	}
 	var tip uint32
 	if query.Kind == KindTerms {
@@ -487,6 +500,21 @@ func (s *Service) Lookup(ctx context.Context, q *lookup.LookupQuestion) (*lookup
 			ac.RenewedBy = r.renewed.String()
 		}
 		return &lookup.LookupAnswer{Type: lookup.AnswerTypeFreeform, Result: ac}, nil
+	}
+	if query.Kind == KindToken {
+		site, err := parseSite(query.Site)
+		if err != nil {
+			return nil, err
+		}
+		op, err := parseOutpoint(query.Token)
+		if err != nil {
+			return nil, err
+		}
+		ans := &lookup.LookupAnswer{Type: lookup.AnswerTypeFormula, Formulas: []lookup.LookupFormula{}}
+		if s.holdsToken(ctx, site, op) {
+			ans.Formulas = append(ans.Formulas, lookup.LookupFormula{Outpoint: &op})
+		}
+		return ans, nil
 	}
 	var rows []*row
 	switch query.Kind {
@@ -630,6 +658,41 @@ func (s *Service) answer(q Query, site [32]byte, tip uint32) ([]*row, error) {
 	return rows, nil
 }
 
+// holdsToken reports whether the host holds a token of site at op: one
+// the index holds, else one read through the host's storage, since the
+// index is rebuilt from the unspent rows at startup and a token its
+// successor spent is then only there. The caller holds s.mu.
+func (s *Service) holdsToken(ctx context.Context, site [32]byte, op transaction.Outpoint) bool {
+	if r := s.rows[op]; r != nil {
+		return r.token != nil && r.site == site
+	}
+	tx, err := s.storedToken(ctx, s.storage, site, op)
+	return err == nil && tx != nil
+}
+
+// storedToken reads the token of site at op through storage, as the engine
+// stores it (alone, with its proof); nil, nil when storage holds none
+// there. It reads nothing s.mu guards.
+func (s *Service) storedToken(ctx context.Context, storage bmodule.RestoreStorage, site [32]byte, op transaction.Outpoint) (*transaction.Transaction, error) {
+	topic := siterec.Topic(site)
+	if mounted, ok := s.topics[topic]; !ok || mounted != site || storage == nil {
+		return nil, nil
+	}
+	o, err := storage.FindOutput(ctx, &op, topic)
+	if err != nil || o == nil || o.Beef == nil {
+		return nil, err
+	}
+	tx, err := chaintoken.Stored(o.Beef, maxStored)
+	if err != nil || *tx.TxID() != op.Txid {
+		return nil, nil
+	}
+	t, at, err := siterec.ReadSite(tx)
+	if err != nil || uint32(at) != op.Index || t.Site != site { //nolint:gosec // bounded by the transaction's outputs
+		return nil, nil
+	}
+	return tx, nil
+}
+
 // latest is the site's unspent token of the highest seq: its settings. A
 // site whose every token is spent is closed and has none. The caller holds
 // s.mu.
@@ -679,12 +742,13 @@ func (*Service) GetDocumentation() string {
 	return strings.Join([]string{
 		"# " + siterec.LookupService,
 		"",
-		"Answers every bweb site this host carries. A query is JSON `{kind, site, host, ad}`:",
+		"Answers every bweb site this host carries. A query is JSON `{kind, site, host, ad, token}`:",
 		"`site` (the latest unspent token), `tokens`, `host` (the latest token of each public site",
 		"naming the host; a name in a site record is a claim, not ownership), `terms` (the owner's,",
 		"hosting output unspent), `ads` (unspent, not expired, by first sight), `outcomes` (newest",
-		"first; of one advertisement with `ad`), each answered as outputs with their proofs; and",
-		"`ad-chain`, freeform: an advertisement's first sight and renewal.",
+		"first; of one advertisement with `ad`), `token` (the site's token at the outpoint `token`,",
+		"spent or not), each answered as outputs with their proofs; and `ad-chain`, freeform: an",
+		"advertisement's first sight and renewal.",
 	}, "\n")
 }
 

@@ -136,7 +136,7 @@ Other programs import these; everything under `internal/` is bweb's own.
 | --- | --- |
 | `siterec` | the codec of a site topic's four records, and their admission |
 | `challenge` | the serving challenge ([spec.md](spec.md) section 7): given a site, a reference store, a sample count and an HTTP client, reads a server at its advertised URL and answers how many samples passed. `bweb race` runs it, and so can any other auditor |
-| `module` | bweb's overlay module (`tm_bweb_<site>`, `ls_bweb`), mounted by a Go overlay host |
+| `module` | bweb's overlay module (`tm_bweb_<site>`, `ls_bweb`), mounted by a Go overlay host. Its lookup service is also the topic's replayer: a host that missed records of a site is repaired from its peers by the engine's catch-up ([spec.md](spec.md), section 8) |
 
 ## Trust and authority
 
