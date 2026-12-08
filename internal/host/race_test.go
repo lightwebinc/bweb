@@ -359,6 +359,34 @@ func TestRace(t *testing.T) {
 		want[0]+want[1] != offer.Satoshis || want[0] <= want[1] {
 		t.Fatalf("payees %+v, want %v", py, want)
 	}
+	// What a server's scan and its remittance rest on, output for output:
+	// the hosting output is input 0; rank i's output is output i-1, of its
+	// payout, locked to the key BRC-29 derives for that server under the
+	// publisher's key with the race's commitment and the rank.
+	stx, err := transaction.NewTransactionFromHex(rc.Settlement.Tx.RawHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stx.Inputs) != 2 || stx.Inputs[0].SourceTXID.String() != id || stx.Inputs[0].SourceTxOutIndex != hostingVout {
+		t.Fatalf("the hosting output is not the settlement's first input")
+	}
+	cm, err := rc.commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range py {
+		dest, err := x.h.Wallet.Signer().PaymentDestination(ctx, p.Host, storerec.DerivationPrefix(cm), storerec.DerivationSuffix(p.Rank))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := stx.Outputs[p.Vout]
+		if p.Vout != uint32(i) || o.Satoshis != want[i] || o.LockingScript.String() != dest.String() {
+			t.Fatalf("rank %d: output %d of %d satoshis does not pay its key", p.Rank, p.Vout, o.Satoshis)
+		}
+	}
+	if len(stx.Outputs) > len(py)+1 {
+		t.Fatalf("%d outputs for %d payees", len(stx.Outputs), len(py))
+	}
 	if r.kinds(siterec.KindTerms) != 1 || r.kinds(siterec.KindOutcome) != 3 {
 		t.Fatalf("the engine admitted %v", r.eng.kinds)
 	}
