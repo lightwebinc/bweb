@@ -661,12 +661,17 @@ func (s *Service) answer(q Query, site [32]byte, tip uint32) ([]*row, error) {
 // holdsToken reports whether the host holds a token of site at op: one
 // the index holds, else one read through the host's storage, since the
 // index is rebuilt from the unspent rows at startup and a token its
-// successor spent is then only there. The caller holds s.mu.
+// successor spent is then only there. The caller holds s.mu, which is
+// let go for the read of storage: a question any client may ask does not
+// hold admission and every other lookup behind a storage round trip.
 func (s *Service) holdsToken(ctx context.Context, site [32]byte, op transaction.Outpoint) bool {
 	if r := s.rows[op]; r != nil {
 		return r.token != nil && r.site == site
 	}
-	tx, err := s.storedToken(ctx, s.storage, site, op)
+	storage := s.storage
+	s.mu.Unlock()
+	tx, err := s.storedToken(ctx, storage, site, op)
+	s.mu.Lock()
 	return err == nil && tx != nil
 }
 

@@ -70,6 +70,11 @@ const (
 	MaxReplayBackBytes = 16 << 20
 )
 
+// MaxReplayTrees bounds the chain trees one call reads from the chain
+// source. A site has one; the rest is room for a peer that lists more first
+// tokens than the site has.
+const MaxReplayTrees = 4
+
 var _ bmodule.Replayer = (*Service)(nil)
 
 // replayCursor is a walk's position: the walk's own, and the predecessors
@@ -79,6 +84,9 @@ type replayCursor struct {
 	walk  *replay.Cursor
 	back  map[chainhash.Hash]*replay.Output
 	bytes int
+	// none are the predecessors the peer was asked for and did not answer:
+	// a later call does not spend a question on one again.
+	none map[transaction.Outpoint]bool
 }
 
 // Replay implements bcommon module.Replayer for tm_bweb_ topics.
@@ -98,7 +106,7 @@ func (s *Service) Replay(ctx context.Context, r *bmodule.ReplayRequest) (*bmodul
 	}
 	cur, _ := r.Cursor.(*replayCursor)
 	if cur == nil {
-		cur = &replayCursor{back: map[chainhash.Hash]*replay.Output{}}
+		cur = &replayCursor{back: map[chainhash.Hash]*replay.Output{}, none: map[transaction.Outpoint]bool{}}
 	}
 	req := *r
 	req.Cursor = cur.walk
@@ -168,9 +176,14 @@ type tokenWalk struct {
 	// gapped are tokens counted as a gap in this call, blocked those that
 	// nothing may be built on in this walk.
 	gapped, blocked map[chainhash.Hash]bool
-	// progress is whether the call answered an object or learned a
-	// predecessor: a call the bound stopped with neither cannot go on.
+	// progress is whether the call answered an object or learned of a
+	// predecessor (the token, or that the peer answers none): a call the
+	// bound stopped with neither cannot go on.
 	progress bool
+	// trees are the chain trees this call read, nil for one that could not
+	// be: the chain source is asked once a tree and for MaxReplayTrees a
+	// call, whatever a peer lists.
+	trees map[chainhash.Hash]*transaction.Transaction
 }
 
 // read reads a peer's output as a token of the walk's site; nil when it is
@@ -188,7 +201,8 @@ func (c *tokenWalk) read(o *replay.Output) *peerToken {
 // finds what the host admitted meanwhile.
 func (s *Service) replayTokens(ctx context.Context, w *replay.Walk, cur *replayCursor, storage bmodule.RestoreStorage, site [32]byte) (bool, error) {
 	c := &tokenWalk{s: s, w: w, cur: cur, storage: storage, site: site, id: hex.EncodeToString(site[:]),
-		byTxid: map[chainhash.Hash]*peerToken{}, gapped: map[chainhash.Hash]bool{}, blocked: map[chainhash.Hash]bool{}}
+		byTxid: map[chainhash.Hash]*peerToken{}, gapped: map[chainhash.Hash]bool{}, blocked: map[chainhash.Hash]bool{},
+		trees: map[chainhash.Hash]*transaction.Transaction{}}
 	c.name = "site " + c.id[:12]
 	outs, err := w.Ask(ctx, siterec.LookupService, map[string]string{"kind": KindTokens, "site": c.id})
 	if err != nil {
@@ -339,6 +353,10 @@ func (c *tokenWalk) parent(ctx context.Context, t *peerToken, depth int) (parent
 			return nil, nil, 0, err
 		}
 		if local != nil {
+			if lt, _, err := siterec.ReadSite(local); err != nil || !siterec.SameChain(lt, t.rec) {
+				c.gap(txid, fmt.Sprintf("%s: token %s (seq %d) spends %s, which this host holds and is not its chain's token at seq %d", c.name, txid, t.rec.Seq, prev, t.rec.Seq-1))
+				return nil, nil, parentMissing, nil
+			}
 			return local, nil, parentFound, nil
 		}
 	}
@@ -379,6 +397,9 @@ func (c *tokenWalk) parent(ctx context.Context, t *peerToken, depth int) (parent
 // cursor, within its bounds.
 func (c *tokenWalk) ask(ctx context.Context, t *peerToken, spends []transaction.Outpoint) (*peerToken, error) {
 	for _, op := range spends {
+		if c.cur.none[op] {
+			continue
+		}
 		outs, err := c.w.Ask(ctx, siterec.LookupService, map[string]string{"kind": KindToken, "site": c.id, "token": op.String()})
 		if err != nil {
 			return nil, err
@@ -398,6 +419,10 @@ func (c *tokenWalk) ask(ctx context.Context, t *peerToken, spends []transaction.
 			c.progress = true
 			return pt, nil
 		}
+		if len(c.cur.none) < MaxReplayBack {
+			c.cur.none[op] = true
+			c.progress = true
+		}
 	}
 	return nil, nil
 }
@@ -409,6 +434,25 @@ func (c *tokenWalk) tree(ctx context.Context, txid chainhash.Hash) (*transaction
 	if src == nil {
 		return nil, errors.New("no chain source is configured, and no host keeps a chain tree")
 	}
+	if tx, read := c.trees[txid]; read {
+		if tx == nil {
+			return nil, errors.New("the chain source did not give it earlier in this call")
+		}
+		return tx, nil
+	}
+	if len(c.trees) >= MaxReplayTrees {
+		return nil, fmt.Errorf("the call read %d chain trees, the most one call reads", MaxReplayTrees)
+	}
+	c.trees[txid] = nil
+	tx, err := c.readTree(ctx, src, txid)
+	if err != nil {
+		return nil, err
+	}
+	c.trees[txid] = tx
+	return tx, nil
+}
+
+func (c *tokenWalk) readTree(ctx context.Context, src replay.TreeSource, txid chainhash.Hash) (*transaction.Transaction, error) {
 	raw, err := src.TxRaw(ctx, txid.String())
 	if err != nil {
 		return nil, err

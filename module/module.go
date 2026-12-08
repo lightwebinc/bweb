@@ -59,16 +59,18 @@ type Config struct {
 // chainView is the configured chain source of a replay (the parent of a
 // site's first token, its chain tree, which no host keeps): the node's
 // asset API (BWEB_ASSET_URL), else WhatsOnChain (BWEB_CHAIN), else none.
-func chainView(c *Config) replay.TreeSource {
+func chainView(c *Config) (replay.TreeSource, error) {
 	switch {
 	case c.AssetURL != "":
-		return &nodeapi.Asset{Base: c.AssetURL, Client: &http.Client{Timeout: 30 * time.Second}}
+		return &nodeapi.Asset{Base: c.AssetURL, Client: &http.Client{Timeout: 30 * time.Second}}, nil
 	case c.Chain != "":
-		if woc, err := nodeapi.NewWoC(c.Chain, c.WocKey); err == nil {
-			return woc
+		woc, err := nodeapi.NewWoC(c.Chain, c.WocKey)
+		if err != nil {
+			return nil, fmt.Errorf("BWEB_CHAIN: %w", err)
 		}
+		return woc, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // ParseConfig reads the configuration from getenv.
@@ -167,7 +169,11 @@ func Mount(host bmodule.Host, c *Config, hdrs chaintracker.ChainTracker, now fun
 	ls := NewService(host, now)
 	ls.Tip = hdrs.CurrentHeight
 	ls.headers, ls.maxBEEF = hdrs, c.MaxBEEF
-	if src := chainView(c); src != nil {
+	src, err := chainView(c)
+	if err != nil {
+		return nil, err
+	}
+	if src != nil {
 		ls.Trees = src
 	}
 	for _, site := range c.Sites {
