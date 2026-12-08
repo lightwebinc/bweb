@@ -16,17 +16,15 @@ import (
 )
 
 // Refused is raised for every refusal, so the engine stores nothing and
-// marks nothing spent. A refusal returned as empty instructions would be
-// recorded as applied, and a later submission of the same txid never shown
-// to a manager again: anyone could suppress a genuine token by submitting
-// it first in a different BEEF, and a token refused while the host's
-// headers lagged would stay refused.
-type Refused struct {
-	Reason string
-	Detail string
-}
+// marks nothing spent (bcommon module.Refused). A host answers a final one
+// as a refusal of the object (400) and catch-up does not ask again; one
+// that is not yet (NotYet) is answered as "send it again" (503).
+type Refused = bmodule.Refused
 
-func (r *Refused) Error() string { return "bweb: refused, " + r.Reason + ": " + r.Detail }
+// notYet are the reasons that are not final, whatever the bytes say:
+// a token refused while the host's headers lag must
+// not stay refused.
+var notYet = map[string]bool{"unmined": true}
 
 // TopicManager is tm_bweb_<site>, one site's topic. The rules are
 // siterec.Admit's, on the submission's own bytes and the host's headers;
@@ -63,7 +61,12 @@ func (t *TopicManager) Admit(ctx context.Context, raw []byte, held []int) (overl
 		t.host.Metrics().Inc("bweb_refused_total", map[string]string{"reason": reason}, 1)
 		detail := strings.TrimPrefix(err.Error(), "siterec: ")
 		t.host.Log("tm_bweb refused", map[string]any{"topic": t.Topic, "reason": reason, "detail": detail})
-		return overlay.AdmittanceInstructions{}, &Refused{Reason: reason, Detail: detail}
+		if reason == "host-config" {
+			// A fault of this host (a bound below its floor, a previous
+			// coin out of range), not a verdict on the object.
+			return overlay.AdmittanceInstructions{}, err
+		}
+		return overlay.AdmittanceInstructions{}, &Refused{App: "bweb", Reason: reason, Detail: detail, NotYet: notYet[reason]}
 	}
 	t.host.Metrics().Inc("bweb_admitted_total", map[string]string{"kind": string(a.Kind)}, 1)
 	ai := overlay.AdmittanceInstructions{OutputsToAdmit: make([]uint32, 0, len(a.Outputs)), CoinsToRetain: make([]uint32, 0, len(a.Retain))}
