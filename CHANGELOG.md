@@ -5,6 +5,28 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Fixed
+
+- A settlement or a reclaim the network refused is dropped only when the
+  chain says the hosting output is unspent, and a race ends as `spent` only
+  when the chain names a spender that is not the race's own transaction.
+  When the chain source does not answer, nothing is decided and the
+  transaction stays on record. Before, a settlement that mined re-encoded
+  while the chain source did not answer was dropped, the next run ended
+  the race as `spent`, and its servers were never remitted.
+- A dropped settlement or reclaim is kept beside the race (`dropped` in
+  `races.json`). A later run that finds the hosting output spent by it, or
+  by a transaction of the same effect, adopts it.
+- A reclaim that mined under another id (re-encoded) is adopted: the race
+  ends `reclaimed` and its change is in the wallet. Before, the race ended
+  as `spent` and the wallet never learned of the coin.
+- `bweb race reclaim` on a race that reads `spent` asks the chain again,
+  and reclaims the bounty when the output reads unspent and the deadline
+  has come.
+- Documentation: the check that the hosting output is unspent, made before
+  a settlement or a reclaim is built, is skipped when the chain source
+  does not answer. 0.16.0 said `bweb race run` builds on nothing else.
+
 ## 0.16.0 - 2026-12-08
 
 ### Changed

@@ -209,6 +209,8 @@ Each row is a to-do or a seam, with no date.
 | Outcome records from auditors other than the publisher | only `bweb race run` and `bweb race audit` publish outcomes. `bweb check` gives verdicts to a program on its own node and publishes nothing |
 | A record of a settlement or a reclaim | a host admits none. An engine stops answering terms once their deadline has passed by its headers, and a node holds terms to its own chain view before it advertises for them |
 | A chain rule for the deadline or the term | see the table above |
+| Paying from a race that read `spent` and whose bounty is unspent again | a spend that left the chain does not reopen the race: another race may be open for the site by then. `bweb race reclaim` takes the bounty back once the deadline has come |
+| The unspent check before a settlement or a reclaim, when the chain source does not answer | skipped. The transaction is built and sent, and the network's answer decides. A refused one stays on record until the chain source says who spent the bounty |
 | More than one open race a site | open the next after the first settles, closes or is reclaimed |
 | A command that closes a site | the record defines a closed site (its latest token spent by something other than a successor); no `bweb` command does it. `bweb site update -public=false` stops nodes that read the record from serving it |
 | A command that deletes a site's content from nodes | content is the bucket's: delete and anchor with bstore, and a node then no longer serves the key. What a node's store already fetched is the node's to keep or drop |
