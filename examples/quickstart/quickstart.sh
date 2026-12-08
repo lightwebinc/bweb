@@ -16,7 +16,7 @@
 # first time (images and 100 blocks of a local chain).
 set -euo pipefail
 
-BSTORE_VERSION=${BSTORE_VERSION:-0.43.0}   # the bstore release the sandbox runs
+BSTORE_VERSION=${BSTORE_VERSION:-0.44.0}   # the bstore release the sandbox runs
 WEB_PORT=${WEB_PORT:-8480}                 # where bweb answers
 export BSTORE_S3_PORT=${BSTORE_S3_PORT:-9000}
 project=bweb-quickstart

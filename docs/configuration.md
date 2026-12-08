@@ -209,7 +209,7 @@ an ordinary payment, and never leaves the node.
 | `host.network` | with `host.data` | | `main`, `test` or `regtest` |
 | `host.chain` | on regtest | `woc:<network>` | the chain view: `woc:main`, `woc:test` or `asset:URL` (a node's asset API) |
 | `host.settle` | on regtest | the network's public arcade | where transactions are broadcast: `arcade:URL`, `arc:URL` or `rpc:URL` |
-| `host.headers` | on regtest | `woc:<network>` | the header source every proof is checked against |
+| `host.headers` | on regtest | `woc:<network>` | the header source every proof is checked against: `woc:main`, `woc:test`, `chaintracks:URL`, `bhs:URL`, `arcade:URL`, `wallet:URL` (a BRC-100 wallet's HTTP interface), or the URL of an overlay bridge |
 | `host.arcade_key` | no | none | the bearer token of an arcade or ARC leg |
 | `host.rpc_user`, `host.rpc_pass_file` | no | none | credentials of an `rpc:` leg |
 | `host.fee` | no | 100 satoshis per 1,000 bytes | the miner fee policy |

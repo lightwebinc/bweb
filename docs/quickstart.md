@@ -21,7 +21,7 @@ examples/quickstart/quickstart.sh down       # tear down a kept run
 | --- | --- | --- |
 | `WEB_PORT` | `8480` | where `bweb` answers, on `127.0.0.1` |
 | `BSTORE_S3_PORT` | `9000` | where the bstore gateway answers, on `127.0.0.1` |
-| `BSTORE_VERSION` | `0.43.0` | the bstore release the sandbox runs |
+| `BSTORE_VERSION` | `0.44.0` | the bstore release the sandbox runs |
 | `WORK` | `~/.cache/bweb-quickstart` | the run's files |
 
 ## What it builds
