@@ -61,37 +61,6 @@ type Records struct {
 	added     map[string]bool
 }
 
-// askSettle is how long after a replacing ask the ask is sent once more:
-// past the 10 s an ask of the replaced one, already on its way when it was
-// stopped, could still take to reach the engine and put the old settings
-// back.
-const askSettle = 12 * time.Second
-
-// KeepAsking keeps a's ask alive until ctx ends, once the ask it replaces
-// (after, nil for none) has stopped: the new ask is sent, sent once more
-// askSettle later, and then kept by a.Run. It closes what it returns when
-// it has stopped.
-func KeepAsking(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if after != nil {
-			<-after
-			if a.Ask(ctx) == nil {
-				t := time.NewTimer(askSettle)
-				select {
-				case <-ctx.Done():
-					t.Stop()
-					return
-				case <-t.C:
-				}
-			}
-		}
-		a.Run(ctx)
-	}()
-	return done
-}
-
 // watched is one site read from its record.
 type watched struct {
 	id    [32]byte
@@ -128,7 +97,7 @@ func NewRecords(c *Config, srv *Server) *Records {
 	r.ask = r.lookup
 	if c.Engine.AskTopics {
 		r.askTTL = time.Duration(c.Engine.AskTTLSeconds) * time.Second
-		r.keep = KeepAsking
+		r.keep = engineask.Keep
 	}
 	return r
 }
