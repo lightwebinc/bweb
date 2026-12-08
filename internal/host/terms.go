@@ -14,7 +14,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
 	"github.com/lightwebinc/bcommon/chaintoken"
-	"github.com/lightwebinc/bstore/storerec"
+	paidrace "github.com/lightwebinc/bcommon/race"
 
 	"github.com/lightwebinc/bweb/internal/web"
 	"github.com/lightwebinc/bweb/siterec"
@@ -49,7 +49,7 @@ func Price(t *web.TermsConfig, size, term uint64) uint64 {
 
 // lowestPaid is what a race's lowest paid rank gets.
 func lowestPaid(t *siterec.Terms) uint64 {
-	pays := storerec.Payouts(t.Satoshis, int(t.K)) //nolint:gosec // K is 1 to 64
+	pays := paidrace.Payouts(t.Satoshis, int(t.K)) //nolint:gosec // K is 1 to 64
 	if len(pays) == 0 {
 		return 0
 	}

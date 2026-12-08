@@ -15,15 +15,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
+	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/carrier"
 	"github.com/lightwebinc/bcommon/chaintoken"
 	"github.com/lightwebinc/bcommon/funding"
+	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/lookup"
 	"github.com/lightwebinc/bcommon/mint"
+	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/publish"
+	paidrace "github.com/lightwebinc/bcommon/race"
 	"github.com/lightwebinc/bstore/storerec"
 
 	"github.com/lightwebinc/bweb/challenge"
@@ -49,6 +52,7 @@ const (
 	RaceSettled   = "settled"   // the hosting output paid out by rank
 	RaceClosed    = "closed"    // closed with fewer than t passing: nothing is paid; reclaim after the deadline
 	RaceReclaimed = "reclaimed" // the hosting output back in the wallet
+	RaceSpent     = "spent"     // the hosting output spent by a transaction this race did not make
 )
 
 // Candidate statuses.
@@ -293,59 +297,6 @@ func (r *Racer) OpenRace(site string) (string, bool) {
 	return "", false
 }
 
-// payTx builds and signs a transaction: spends first, then the coin that
-// pays; the outputs given, then the change. Change below the dust
-// threshold is left to the fee.
-func payTx(spends []mint.Input, outs []*transaction.TransactionOutput, coin mint.Input, change *script.Script, fees mint.Fees) (*transaction.Transaction, error) {
-	fee, err := fees.For(0)
-	if err != nil {
-		return nil, err
-	}
-	dust := fees.Dust
-	if dust == 0 {
-		dust = fees.Floor
-	}
-	all := append(append([]mint.Input(nil), spends...), coin)
-	for _, in := range all {
-		if in.Tx == nil || in.Unlocker == nil || int(in.Vout) >= len(in.Tx.Outputs) || in.Tx.Outputs[in.Vout] == nil {
-			return nil, errors.New("an input is not an output of its transaction")
-		}
-	}
-	for pass := 0; pass < 6; pass++ {
-		tx := transaction.NewTransaction()
-		var in, out uint64
-		for _, i := range all {
-			tx.AddInputFromTx(i.Tx, i.Vout, i.Unlocker)
-			in += i.Tx.Outputs[i.Vout].Satoshis
-		}
-		for _, o := range outs {
-			tx.AddOutput(&transaction.TransactionOutput{Satoshis: o.Satoshis, LockingScript: o.LockingScript})
-			out += o.Satoshis
-		}
-		if in < out+fee {
-			return nil, &mint.InsufficientError{Inputs: in, Outputs: out, Fee: fee}
-		}
-		if rest := in - out - fee; rest >= dust {
-			tx.AddOutput(&transaction.TransactionOutput{Satoshis: rest, LockingScript: change})
-		}
-		if err := tx.Sign(); err != nil {
-			return nil, err
-		}
-		need, err := fees.For(tx.Size())
-		if err != nil {
-			return nil, err
-		}
-		if need <= fee {
-			return tx, nil
-		}
-		// A signature can grow by a byte or two between passes.
-		if fee, err = fees.For(tx.Size() + 2*len(tx.Inputs)); err != nil {
-			return nil, err
-		}
-	}
-	return nil, errors.New("the fee did not settle")
-}
-
 // Open opens a race for a site: mints its terms beside a hosting output of
 // the bounty, waits for their block, and hands them to the engines. It
 // returns the race's id as soon as it is fixed.
@@ -386,7 +337,7 @@ func (r *Racer) Open(ctx context.Context, site string, o Offer) (string, error) 
 	}
 	outs := []*transaction.TransactionOutput{{Satoshis: o.Satoshis, LockingScript: hosting}, {Satoshis: 1, LockingScript: terms}}
 	tx, coin, err := r.build(ctx, o.Satoshis+1, len(raw), func(fee mint.Input) (*transaction.Transaction, error) {
-		return payTx(nil, outs, fee, change, r.fees)
+		return mint.Spend(nil, outs, &fee, change, r.fees)
 	})
 	if err != nil {
 		return "", err
@@ -659,13 +610,13 @@ func parseAd(s string) ([32]byte, uint32, error) {
 // ranked is the race's candidates in rank order (docs/spec.md section 7):
 // by first sight, ties to the lower tie key over the first advertisement's
 // outpoint and the race's commitment, a host once.
-func (r *Racer) ranked(rc *Race, live map[string]bool) ([]*Cand, []storerec.Candidate, error) {
+func (r *Racer) ranked(rc *Race, live map[string]bool) ([]*Cand, []paidrace.Candidate, error) {
 	c, err := rc.commitment()
 	if err != nil {
 		return nil, nil, err
 	}
-	by := map[*storerec.Ad]*Cand{}
-	var cands []storerec.Candidate
+	by := map[*paidrace.Ad]*Cand{}
+	var cands []paidrace.Candidate
 	for _, x := range rc.Cands {
 		txid, vout, err := parseAd(x.FirstAd)
 		if err != nil {
@@ -675,11 +626,11 @@ func (r *Racer) ranked(rc *Race, live map[string]bool) ([]*Cand, []storerec.Cand
 		if err != nil {
 			return nil, nil, err
 		}
-		ad := &storerec.Ad{Txid: txid, Vout: vout, Advertiser: host, Spent: live != nil && !live[x.Host]}
+		ad := &paidrace.Ad{Txid: txid, Vout: vout, Advertiser: host, Spent: live != nil && !live[x.Host]}
 		by[ad] = x
-		cands = append(cands, storerec.Candidate{Ad: ad, FirstSeen: uint64(x.First), Passed: x.Status == CandPassed})
+		cands = append(cands, paidrace.Candidate{Ad: ad, FirstSeen: uint64(x.First), Passed: x.Status == CandPassed})
 	}
-	sc := storerec.Rank(c, cands)
+	sc := paidrace.Rank(c, cands)
 	out := make([]*Cand, 0, len(sc))
 	for _, x := range sc {
 		out = append(out, by[x.Ad])
@@ -1198,13 +1149,22 @@ func (r *Racer) settleRace(ctx context.Context, id string, rc *Race, found map[s
 	if err != nil {
 		return err
 	}
-	s := storerec.Settle(c, rc.Satoshis, int(rc.T), int(rc.K), cands) //nolint:gosec // bounded by the record
+	s := paidrace.Settle(c, rc.Satoshis, int(rc.T), int(rc.K), cands) //nolint:gosec // bounded by the record
 	var dropped []string
 	for _, d := range s.Dropped {
 		dropped = append(dropped, hex.EncodeToString(d))
 	}
 	if !s.Settled {
 		return fmt.Errorf("%w: fewer than t = %d of the servers that passed still advertise (%d dropped); it settles when more pass, or is reclaimed after its deadline", ErrOpen, rc.T, len(dropped))
+	}
+	// The hosting output, by the chain's own word: a settlement is not
+	// built on an output something else has spent.
+	spent, err := r.hostingSpentBy(ctx, id)
+	if err != nil {
+		return err
+	}
+	if spent != "" {
+		return r.endSpent(id, rc, spent)
 	}
 	w := r.h.Wallet
 	terms, err := funding.Rebuild(rc.Terms.RawHex, rc.Terms.BumpHex, "")
@@ -1214,32 +1174,26 @@ func (r *Racer) settleRace(ctx context.Context, id string, rc *Race, found map[s
 	if len(terms.Outputs) <= hostingVout || terms.Outputs[hostingVout].Satoshis != rc.Satoshis {
 		return errors.New("the hosting output recorded is not the terms transaction's")
 	}
-	var outs []*transaction.TransactionOutput
-	var payees []Payee
-	var sum uint64
-	for i, py := range s.Payees {
-		host := hex.EncodeToString(py.Advertiser)
-		dest, err := w.Signer().PaymentDestination(ctx, host, py.Prefix, py.Suffix)
-		if err != nil {
-			return err
-		}
-		outs = append(outs, &transaction.TransactionOutput{Satoshis: py.Satoshis, LockingScript: dest})
-		payees = append(payees, Payee{Rank: py.Rank, Host: host, Satoshis: py.Satoshis, Vout: uint32(i), URL: candURL(rc, host)}) //nolint:gosec // at most K
-		sum += py.Satoshis
-	}
-	if sum != rc.Satoshis {
-		return fmt.Errorf("the payouts sum to %d, not the hosting output's %d", sum, rc.Satoshis)
-	}
 	change, err := w.Signer().FundScript()
 	if err != nil {
 		return err
 	}
 	spend := mint.Input{Tx: terms, Vout: hostingVout, Unlocker: siterec.HostingDerivation.Unlocker(ctx, w, w.Originator)}
-	tx, coin, err := r.build(ctx, 0, 34*len(outs), func(fee mint.Input) (*transaction.Transaction, error) {
-		return payTx([]mint.Input{spend}, outs, fee, change, r.fees)
+	var st *paidrace.Settled
+	tx, coin, err := r.build(ctx, 0, 34*len(s.Payees), func(fee mint.Input) (*transaction.Transaction, error) {
+		var berr error
+		if st, berr = paidrace.SettlementTx(ctx, w.Signer(), spend, s, fee, change, r.fees); berr != nil {
+			return nil, berr
+		}
+		return st.Tx, nil
 	})
 	if err != nil {
 		return err
+	}
+	payees := make([]Payee, 0, len(s.Payees))
+	for i, py := range s.Payees {
+		host := hex.EncodeToString(py.Advertiser)
+		payees = append(payees, Payee{Rank: py.Rank, Host: host, Satoshis: py.Satoshis, Vout: st.Vouts[i], URL: candURL(rc, host)})
 	}
 	rc.Settlement = &Settlement{Tx: &Tx{Txid: tx.TxID().String(), RawHex: hex.EncodeToString(tx.Bytes()), Coin: coin}, Payees: payees, Dropped: dropped}
 	if err := r.saveRaces(); err != nil {
@@ -1264,6 +1218,52 @@ func parseAdDisplay(s string) (string, uint32, error) {
 	return s[:strings.LastIndexByte(s, '.')], v, nil
 }
 
+// hostingSpentBy asks the chain which transaction spends a race's hosting
+// output: empty when it is unspent, or when the chain view has no spend
+// source at all. A spend source that did not answer is an error, and
+// nothing is decided on it.
+func (r *Racer) hostingSpentBy(ctx context.Context, id string) (string, error) {
+	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	by, err := r.h.View.Chain.Spender(sctx, id, hostingVout)
+	if errors.Is(err, nodeapi.ErrSpendUnknown) {
+		// A chain view with no spend source cannot say: the network's own
+		// answer to the transaction decides, as before.
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("whether the hosting output of race %s is spent (run the race again once the chain says): %w", id, err)
+	}
+	return by, nil
+}
+
+// chainTx reads a transaction someone else made from the chain, by the
+// bounded parser, and holds the answer to the id asked for.
+func (r *Racer) chainTx(ctx context.Context, txid string) (*transaction.Transaction, error) {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	raw, err := r.h.View.Chain.TxRaw(cctx, txid)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := guard.ParseTransaction(raw, len(raw))
+	if err != nil || !strings.EqualFold(tx.TxID().String(), txid) {
+		return nil, fmt.Errorf("the chain answered other bytes for %s", txid)
+	}
+	return tx, nil
+}
+
+// endSpent ends a race whose hosting output a transaction this race did
+// not make has spent: nothing is left to pay from or to reclaim.
+func (r *Racer) endSpent(id string, rc *Race, by string) error {
+	rc.State, rc.Note = RaceSpent, "the hosting output is spent by "+by+", which this race did not make"
+	if err := r.saveRaces(); err != nil {
+		return fmt.Errorf("state: %w", err)
+	}
+	r.Logf("race %s: %s", id, rc.Note)
+	return fmt.Errorf("race %s: %s", id, rc.Note)
+}
+
 // finishSettlement sends a recorded settlement and waits for its block.
 func (r *Racer) finishSettlement(ctx context.Context, id string, rc *Race) error {
 	s := rc.Settlement
@@ -1275,6 +1275,44 @@ func (r *Racer) finishSettlement(ctx context.Context, id string, rc *Race) error
 		return err
 	}
 	mp, height, what, err := r.settle(ctx, "race settlement", tx)
+	if what == refusedForGood {
+		// Refused because the hosting output went to another transaction?
+		// That one is either this settlement as a miner re-encoded it (the
+		// same outpoints spent, the same outputs made, another id), which
+		// is adopted as what was sent, or a different transaction, which
+		// ends the race as spent.
+		by, serr := r.hostingSpentBy(ctx, id)
+		if serr != nil {
+			return fmt.Errorf("settlement %s was refused (%w), and %w", s.Tx.Txid, err, serr)
+		}
+		if by != "" && !strings.EqualFold(by, s.Tx.Txid) {
+			other, oerr := r.chainTx(ctx, by)
+			if oerr != nil {
+				return fmt.Errorf("settlement %s was refused (%w), and its hosting output is spent by %s, which the chain did not serve (run the race again): %w", s.Tx.Txid, err, by, oerr)
+			}
+			if !paidrace.SameEffect(tx, other) {
+				if rerr := r.returnCoin(ctx, s.Tx.Txid, s.Tx.Coin); rerr != nil {
+					return fmt.Errorf("settlement %s was refused (%w): %w", s.Tx.Txid, err, rerr)
+				}
+				rc.Settlement = nil
+				return r.endSpent(id, rc, by)
+			}
+			r.Logf("race %s: settlement %s mined re-encoded as %s: adopted", id, s.Tx.Txid, by)
+			s.Tx.Txid, s.Tx.RawHex = by, hex.EncodeToString(other.Bytes())
+			if serr := r.saveRaces(); serr != nil {
+				return fmt.Errorf("state: %w", serr)
+			}
+			pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			pmp, pheight, perr := r.h.View.Chain.Proof(pctx, by)
+			cancel()
+			if perr != nil || pmp == nil {
+				return fmt.Errorf("settlement %s is not mined yet (run the race again)", by)
+			}
+			// Its change is the wallet's, as the recorded one's would be.
+			r.newPayer().Change(other, pheight, pmp)
+			mp, height, what, err = pmp, pheight, mined, nil
+		}
+	}
 	switch what {
 	case refusedForGood:
 		if rerr := r.returnCoin(ctx, s.Tx.Txid, s.Tx.Coin); rerr != nil {
@@ -1314,6 +1352,8 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 	switch {
 	case rc.State == RaceReclaimed:
 		return nil
+	case rc.State == RaceSpent:
+		return fmt.Errorf("race %s: %s", id, rc.Note)
 	case rc.State == RaceSettled || rc.Settlement != nil:
 		return fmt.Errorf("race %s has a settlement, %s: bweb race run finishes it", id, rc.Settlement.Tx.Txid)
 	case rc.Terms.BumpHex == "":
@@ -1325,6 +1365,13 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 		if r.tip == 0 || uint64(r.tip) < at {
 			return fmt.Errorf("%w: height %d, reclaimable from %d", ErrBeforeDeadline, r.tip, at)
 		}
+		spent, err := r.hostingSpentBy(ctx, id)
+		if err != nil {
+			return err
+		}
+		if spent != "" {
+			return r.endSpent(id, rc, spent)
+		}
 		w := r.h.Wallet
 		terms, err := funding.Rebuild(rc.Terms.RawHex, rc.Terms.BumpHex, "")
 		if err != nil {
@@ -1335,10 +1382,16 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 			return err
 		}
 		spend := mint.Input{Tx: terms, Vout: hostingVout, Unlocker: siterec.HostingDerivation.Unlocker(ctx, w, w.Originator)}
-		outs := []*transaction.TransactionOutput{{Satoshis: rc.Satoshis, LockingScript: change}}
-		tx, coin, err := r.build(ctx, 0, 34, func(fee mint.Input) (*transaction.Transaction, error) {
-			return payTx([]mint.Input{spend}, outs, fee, change, r.fees)
-		})
+		// The hosting output pays its own fee when it can, so a reclaim
+		// holds no wallet coin for a block; one too small for its fee
+		// takes a coin.
+		var coin *bwallet.Output
+		tx, err := paidrace.ReclaimTx(spend, nil, change, r.fees)
+		if errors.Is(err, mint.ErrInsufficient) {
+			tx, coin, err = r.build(ctx, 0, 34, func(fee mint.Input) (*transaction.Transaction, error) {
+				return paidrace.ReclaimTx(spend, &fee, change, r.fees)
+			})
+		}
 		if err != nil {
 			return err
 		}
@@ -1356,6 +1409,13 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 	_, height, what, err := r.settle(ctx, "race reclaim", tx)
 	switch what {
 	case refusedForGood:
+		if by, serr := r.hostingSpentBy(ctx, id); serr == nil && by != "" && !strings.EqualFold(by, rc.Reclaim.Txid) {
+			if rerr := r.returnCoin(ctx, rc.Reclaim.Txid, rc.Reclaim.Coin); rerr != nil {
+				return fmt.Errorf("reclaim %s was refused (%w): %w", rc.Reclaim.Txid, err, rerr)
+			}
+			rc.Reclaim = nil
+			return r.endSpent(id, rc, by)
+		}
 		if rerr := r.returnCoin(ctx, rc.Reclaim.Txid, rc.Reclaim.Coin); rerr != nil {
 			return fmt.Errorf("reclaim %s was refused (%w): %w", rc.Reclaim.Txid, err, rerr)
 		}

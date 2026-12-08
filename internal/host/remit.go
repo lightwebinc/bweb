@@ -25,7 +25,7 @@ import (
 	"github.com/lightwebinc/bcommon/funding"
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/nodeapi"
-	"github.com/lightwebinc/bstore/storerec"
+	paidrace "github.com/lightwebinc/bcommon/race"
 
 	"github.com/lightwebinc/bweb/challenge"
 	"github.com/lightwebinc/bweb/internal/web"
@@ -165,8 +165,8 @@ func (a *Advertiser) settleRoute(w http.ResponseWriter, r *http.Request) {
 // headers, engine or chain yet.
 type remitted struct {
 	rm                *Remittance
-	site, race, owner string
-	prefix, suffix    string
+	site, race        string
+	bounty            paidrace.Bounty
 	terms             *siterec.Terms
 	termsTx, settleTx *transaction.Transaction
 }
@@ -215,28 +215,29 @@ func (a *Advertiser) precheck(rm *Remittance) (*remitted, error) {
 	if strings.ToLower(rm.SenderIdentityKey) != owner {
 		return nil, errors.New("the sender is not the terms' owner")
 	}
-	if rm.Rank < 1 || uint64(rm.Rank) > t.K {
-		return nil, fmt.Errorf("the rank is not 1 to the race's K = %d", t.K)
-	}
 	cm := siterec.TermsCommitment([32]byte(*ttx.TxID()), at)
-	prefix, suffix := storerec.DerivationPrefix(cm), storerec.DerivationSuffix(rm.Rank)
-	if rm.DerivationPrefix != prefix {
-		return nil, errors.New("the derivation prefix is not base64 of the race's commitment")
-	}
-	if rm.DerivationSuffix != suffix {
-		return nil, errors.New("the derivation suffix is not base64 of the rank")
+	b := paidrace.Bounty{Txid: race, Vout: t.Vout, C: cm, K: int(min(t.K, paidrace.MaxK)), Payer: owner} //nolint:gosec // held to MaxK
+	if err := b.CheckFields(rm.Rank, rm.DerivationPrefix, rm.DerivationSuffix, owner); err != nil {
+		switch {
+		case errors.Is(err, paidrace.ErrRank):
+			return nil, fmt.Errorf("the rank is not 1 to the race's K = %d", t.K)
+		case errors.Is(err, paidrace.ErrPrefix):
+			return nil, errors.New("the derivation prefix is not base64 of the race's commitment")
+		default:
+			return nil, errors.New("the derivation suffix is not base64 of the rank")
+		}
 	}
 	stx, err := remitTx(rm.Transaction)
 	if err != nil {
 		return nil, fmt.Errorf("transaction: %w", err)
 	}
-	if !spends(stx, race, t.Vout) {
+	if !b.Spends(stx) {
 		return nil, errors.New("the transaction does not spend the race's hosting output")
 	}
 	if int(rm.OutputIndex) >= len(stx.Outputs) || stx.Outputs[rm.OutputIndex] == nil || stx.Outputs[rm.OutputIndex].LockingScript == nil {
 		return nil, fmt.Errorf("the transaction has no output %d", rm.OutputIndex)
 	}
-	return &remitted{rm: rm, site: site, race: race, owner: owner, prefix: prefix, suffix: suffix, terms: t, termsTx: ttx, settleTx: stx}, nil
+	return &remitted{rm: rm, site: site, race: race, bounty: b, terms: t, termsTx: ttx, settleTx: stx}, nil
 }
 
 // take finishes a precheck: this node's key, its headers, the site's owner
@@ -245,17 +246,16 @@ func (a *Advertiser) take(ctx context.Context, c *remitted) (*Payout, error) {
 	rm, stx := c.rm, c.settleTx
 	// The key: what BRC-29 derives for this node from the sender, the
 	// prefix and the suffix.
-	signer := a.h.Wallet.Signer()
-	d := &bwallet.Derivation{SecurityLevel: int(bwallet.PaymentProtocol.SecurityLevel), Protocol: bwallet.PaymentProtocol.Protocol,
-		KeyID: bwallet.PaymentKeyID(c.prefix, c.suffix), CounterpartyHex: c.owner, OwnerHex: signer.IdentityHex()}
-	want, err := signer.DerivedScript(ctx, d)
-	if err != nil {
+	paid, err := c.bounty.At(ctx, a.h.Wallet.Signer(), stx, rm.Rank, rm.OutputIndex)
+	switch {
+	case errors.Is(err, paidrace.ErrNotPaid):
+		return nil, fmt.Errorf("output %d does not pay the key BRC-29 derives for this node", rm.OutputIndex)
+	case errors.Is(err, paidrace.ErrNotSpend), errors.Is(err, paidrace.ErrRank):
+		return nil, err
+	case err != nil:
 		return nil, &remitError{http.StatusServiceUnavailable, "deriving this node's key: " + err.Error()}
 	}
 	out := stx.Outputs[rm.OutputIndex]
-	if out.LockingScript.String() != want.String() {
-		return nil, fmt.Errorf("output %d does not pay the key BRC-29 derives for this node", rm.OutputIndex)
-	}
 	// The proofs, against this node's own headers. A block this node has
 	// no header for yet is not a bad proof: it is checked again later.
 	hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -309,7 +309,7 @@ func (a *Advertiser) take(ctx context.Context, c *remitted) (*Payout, error) {
 		}
 		return p, nil
 	}
-	o := bwallet.Output{TxID: txid, Vout: rm.OutputIndex, Satoshis: out.Satoshis, LockingScript: want.String(), Raw: stx.Hex(), Derivation: d,
+	o := bwallet.Output{TxID: txid, Vout: rm.OutputIndex, Satoshis: out.Satoshis, LockingScript: out.LockingScript.String(), Raw: stx.Hex(), Derivation: paid.Derivation,
 		Height: p.Height, Bump: funding.BumpHex(stx.MerklePath)}
 	// The wallet (it holds an outpoint once), the ledger, then the note: a
 	// stop before the ledger leaves a coin the next remittance finds in
@@ -432,16 +432,6 @@ func remitTx(b64 string) (*transaction.Transaction, error) {
 func isHex32(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 32
-}
-
-// spends reports whether tx spends txid's output vout.
-func spends(tx *transaction.Transaction, txid string, vout uint32) bool {
-	for _, in := range tx.Inputs {
-		if in.SourceTXID != nil && in.SourceTXID.String() == txid && in.SourceTxOutIndex == vout {
-			return true
-		}
-	}
-	return false
 }
 
 // The notes of payments the settle route took, one a payment, until a pass
@@ -624,7 +614,7 @@ func (r *Racer) remit(ctx context.Context, id string, rc *Race) {
 			continue
 		}
 		rm := base
-		rm.Rank, rm.OutputIndex, rm.DerivationSuffix = py.Rank, py.Vout, storerec.DerivationSuffix(py.Rank)
+		rm.Rank, rm.OutputIndex, rm.DerivationSuffix = py.Rank, py.Vout, paidrace.DerivationSuffix(py.Rank)
 		code, msg, err := postRemittance(ctx, client, url, &rm)
 		switch {
 		case err != nil:
@@ -697,7 +687,7 @@ func (r *Racer) remittance(id string, rc *Race) (Remittance, error) {
 		return Remittance{}, err
 	}
 	return Remittance{Site: rc.Site, Race: id, Transaction: base64.StdEncoding.EncodeToString(sb), Terms: base64.StdEncoding.EncodeToString(tb),
-		DerivationPrefix: storerec.DerivationPrefix(c), SenderIdentityKey: r.h.Identity()}, nil
+		DerivationPrefix: paidrace.DerivationPrefix(c), SenderIdentityKey: r.h.Identity()}, nil
 }
 
 // postRemittance sends one remittance and answers the status and what the

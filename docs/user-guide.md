@@ -448,11 +448,18 @@ bweb race show -config bweb.json -race <race id>  # one race, as JSON
 bweb race reclaim -config bweb.json -race <race id>
 ```
 
-`race show -race` prints the race's `state` (`open`, `settled`, `closed` or
-`reclaimed`), its terms, `reclaimable_from_height`, each server and its
+`race show -race` prints the race's `state` (`open`, `settled`, `closed`,
+`reclaimed` or `spent`), its terms, `reclaimable_from_height`, each server and its
 challenge, and after a settlement the `payees`, `term_ends` and `audits`.
 `race reclaim` spends an unpaid bounty back to your wallet once the
 deadline has come; before it, the command refuses.
+
+A race reads `spent` when its bounty was spent by a transaction this
+wallet's races did not make, for instance by another copy of the same
+wallet. Nothing is left in it to pay or to take back; open the next race
+when you are ready. A settlement that a miner re-encoded (it mines under
+another id) is still your settlement: `race run` finds it, shows the id
+that mined, and remits from it.
 
 To keep a site hosted, open the next race when a term ends. Keep terms
 short: a server that stops after it is paid costs you at most one term.
@@ -529,6 +536,8 @@ ask in their terms.
 | `site ... has a race open` | one race a site at a time | `bweb race run` finishes it |
 | `the race's deadline has come` | the race is past its deadline | `bweb race reclaim` |
 | `the race's deadline has not come` | a reclaim before the deadline | wait until `reclaimable_from_height` |
+| `the hosting output is spent by ..., which this race did not make` | the bounty went to a transaction no race of this wallet built; the race reads `spent` | nothing to do for this race; check that no second copy of the wallet is in use, then `bweb race open` again |
+| `its hosting output is spent by ..., which the chain did not serve (run the race again)` | the chain source named the spending transaction and did not return it | run it again |
 | `listen is required` | the file has no `listen` | add one (section 3) |
 
 ### A host refuses a record

@@ -14,8 +14,9 @@ import (
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/chaintoken"
 	"github.com/lightwebinc/bcommon/funding"
+	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/lookup"
-	"github.com/lightwebinc/bstore/storerec"
+	paidrace "github.com/lightwebinc/bcommon/race"
 
 	"github.com/lightwebinc/bweb/siterec"
 )
@@ -232,41 +233,30 @@ func (a *Advertiser) collect(ctx context.Context, w *Watched) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("the transaction that spends its hosting output, %s: %w", by, err)
 	}
-	tx, err := transaction.NewTransactionFromBytes(raw)
+	// Someone else's bytes: read by the bounded parser.
+	tx, err := guard.ParseTransaction(raw, len(raw))
 	if err != nil || tx.TxID().String() != by {
 		return false, fmt.Errorf("the chain answered other bytes for %s", by)
 	}
-	spends := false
-	for _, in := range tx.Inputs {
-		if in.SourceTXID != nil && in.SourceTXID.String() == w.Txid && in.SourceTxOutIndex == w.Vout {
-			spends = true
-		}
-	}
-	if !spends {
+	b := paidrace.Bounty{Txid: w.Txid, Vout: w.Vout, K: w.K, Payer: w.Owner}
+	if !b.Spends(tx) {
 		return false, fmt.Errorf("%s does not spend its hosting output", by)
 	}
 	th, err := chainHash(w.Txid)
 	if err != nil {
 		return true, nil //nolint:nilerr // a record that cannot be read is dropped
 	}
-	c := siterec.TermsCommitment(th, w.TermsVout)
-	signer := a.h.Wallet.Signer()
+	b.C = siterec.TermsCommitment(th, w.TermsVout)
+	paid, err := b.Find(cctx, a.h.Wallet.Signer(), tx)
+	if err != nil {
+		return false, err
+	}
 	var found *bwallet.Output
 	rank := 0
-	for k := 1; k <= w.K && found == nil; k++ {
-		d := &bwallet.Derivation{SecurityLevel: int(bwallet.PaymentProtocol.SecurityLevel), Protocol: bwallet.PaymentProtocol.Protocol,
-			KeyID: bwallet.PaymentKeyID(storerec.DerivationPrefix(c), storerec.DerivationSuffix(k)), CounterpartyHex: w.Owner, OwnerHex: signer.IdentityHex()}
-		want, err := signer.DerivedScript(cctx, d)
-		if err != nil {
-			return false, err
-		}
-		for i, o := range tx.Outputs {
-			if o != nil && o.LockingScript != nil && o.LockingScript.String() == want.String() {
-				found = &bwallet.Output{TxID: by, Vout: uint32(i), Satoshis: o.Satoshis, LockingScript: want.String(), Raw: tx.Hex(), Derivation: d} //nolint:gosec // an output index
-				rank = k
-				break
-			}
-		}
+	if paid != nil {
+		found = &bwallet.Output{TxID: by, Vout: paid.Vout, Satoshis: paid.Satoshis, LockingScript: tx.Outputs[paid.Vout].LockingScript.String(),
+			Raw: tx.Hex(), Derivation: paid.Derivation}
+		rank = paid.Rank
 	}
 	mp, height, err := a.h.View.Chain.Proof(cctx, by)
 	if err != nil || mp == nil {
