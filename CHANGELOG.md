@@ -5,6 +5,24 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- A replayer for site topics. The host module's lookup service repairs a
+  host that missed records of a site: an overlay engine's catch-up calls it
+  for each peer, it asks the peer's `ls_bweb` what the peer holds, and it
+  answers what this host lacks in the order to submit it. Each token comes
+  in the BEEF of the token and its parent, after its predecessor, then the
+  open terms, the advertisements and the outcomes. Everything is held to the
+  topic's rules before it is answered. See [docs/spec.md](docs/spec.md),
+  section 8.
+- The lookup question `token`: the site's token at one outpoint, spent or
+  not, read through the host's storage when the index no longer lists it. A
+  replayer asks it for the predecessors a peer's `tokens` answer leaves out
+  after a restart.
+- `BWEB_ASSET_URL`, or `BWEB_CHAIN` with `BWEB_WOC_KEY`, names the chain
+  source a replay reads a site's chain tree from, the parent of its first
+  token. All are optional; without one a first token is not replayed.
+
 ## 0.14.0 - 2026-12-08
 
 ### Changed

@@ -58,7 +58,10 @@ configuration can be refused by `bweb site mint -headers` or
 | Outputs one lookup answer lists | 1,000 | fixed | `module.MaxAnswer` |
 | Renewals a host walks back for an advertisement's first sight | 64 | fixed | `module/ls.go` (`maxHops`) |
 | A stored BEEF the lookup index reads back | 16 MiB | fixed | `module/ls.go` (`maxStored`) |
-| Synchronizing a bweb topic as unspent outputs (`OVERLAY_SYNC_PEERS`) | refused at start. A site token is admitted only with its parent, so a host takes a site's records as they are published | fixed | `module.CheckNoSync` |
+| Synchronizing a bweb topic as unspent outputs (`OVERLAY_SYNC_PEERS`) | refused at start. A site token is admitted only with its parent, so a host takes a site's records as they are published, and one that missed some is repaired by ordered replay ([spec.md](spec.md), section 8) | fixed | `module.CheckNoSync` |
+| The chain source of a replay (`BWEB_ASSET_URL`, or `BWEB_CHAIN` with `BWEB_WOC_KEY`) | none by default. Without one, a site's first token is not replayed to a host that lacks it; the tokens above it are | set | `module.ParseConfig` |
+| Predecessors a replay asks a peer for one by one, back from the tokens the peer lists | 4,096, and 16 MiB of BEEF, a walk | fixed | `module.MaxReplayBack`, `module.MaxReplayBackBytes` |
+| Tokens, terms, advertisements or outcomes a replay takes from one peer's answer | 1,000, the most an answer lists | fixed | `module.MaxAnswer` |
 
 A host refuses a submission with a fixed label. The labels are listed in
 [user-guide.md](user-guide.md#11-troubleshooting).
@@ -211,7 +214,9 @@ Each row is a to-do or a seam, with no date.
 | A command that deletes a site's content from nodes | content is the bucket's: delete and anchor with bstore, and a node then no longer serves the key. What a node's store already fetched is the node's to keep or drop |
 | Merging small wallet coins | fund the wallet with a coin large enough for the next transaction |
 | Recovery of a coin taken in the instant before its transaction was recorded | the coin stays unspent on the chain: `bweb fund -txid` with its transaction takes it back |
-| Synchronizing a site's history to a host that joins later | the publisher runs `bweb site publish`, which sends the latest token to every engine named that does not hold it |
+| Synchronizing a site's history to a host that joins later | an overlay engine's catch-up replays the site's records from the peers it is configured with ([spec.md](spec.md), section 8); the publisher's `bweb site publish` sends the latest token to every engine named that does not hold it |
+| Replaying what no lookup question answers | a first token when no chain source serves its chain tree, terms that closed, and an advertisement that was spent or expired are not replayed. A renewal replayed without the advertisement it renews takes its own block as its first sight |
+| The spend of a token replayed under its successor | a token admitted after the token that spends it stays unspent in the host's index. `site` answers the unspent token of the highest seq, so it is right while the site's latest token is unspent; for a closed site such a host answers the replayed token |
 | A publisher's configuration without server settings | every command that reads a configuration checks it whole: a publisher's file also needs `listen` and a `store` block |
 | The checker over an in-process gateway | `bweb check` reads the gateway's S3 face only |
 | First sight in the checker | it has no chain view: `/v1/advertised` orders by each advertisement's own block, not by the first of its renewals as a race does |
