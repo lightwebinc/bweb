@@ -16,7 +16,7 @@ import (
 
 const raceUsage = `bweb race open -config FILE -site ID -satoshis N [terms]
                                   open a hosting race for a site: mints its terms beside a
-                                  hosting output of N satoshis; prints the race's id
+                                  hosting output of N satoshis; the last line printed is the race's id
 bweb race run -config FILE [-race ID | -site ID] [-close] [-retry] [-outcomes=false]
                                   find the servers advertising the site, challenge them in rank
                                   order with ordinary reads, publish each outcome, and settle

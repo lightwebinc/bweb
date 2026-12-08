@@ -120,12 +120,14 @@ bin/bweb -config /etc/bweb/bweb.json
 | Document | For |
 | --- | --- |
 | [Quickstart](docs/quickstart.md) | a site served end to end on one machine |
+| [User guide](docs/user-guide.md) | publishing and maintaining a site with the `bweb` command, task by task |
 | [Architecture](docs/architecture.md) | the components, the read path, publishing, what comes next |
 | [Configuration](docs/configuration.md) | every setting, with defaults and examples |
 | [HTTP behavior](docs/server.md) | what a reader gets for each request |
 | [Operations](docs/operations.md) | deployment, the front server, sizing, the deny list, troubleshooting |
 | [The checker](docs/check.md) | `bweb check`: verdicts on a site's servers for a renderer on the same node |
 | [Records](docs/spec.md) | the site, hosting terms, serving advertisement and outcome records, and how a host admits them (draft) |
+| [Limits](docs/limits.md) | every bound, what is trusted, and what is not built |
 | [Performance](docs/performance.md) | measured read rates and where the limits are |
 | [Roadmap](docs/roadmap.md) | the steps after this one |
 | [Examples](examples/) | configurations, a sample site, systemd, Caddy and NGINX |
