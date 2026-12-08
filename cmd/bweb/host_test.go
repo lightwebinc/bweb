@@ -204,7 +204,7 @@ func TestCheckCommand(t *testing.T) {
 		for range 100 {
 			res, err := http.Get("http://" + addr + q)
 			if err == nil {
-				res.Body.Close()
+				_ = res.Body.Close()
 				return res.StatusCode
 			}
 			time.Sleep(20 * time.Millisecond)

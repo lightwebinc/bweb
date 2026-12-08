@@ -319,7 +319,7 @@ func (p *Publisher) Update(ctx context.Context, site string, s Settings) error {
 // transaction it pays for. The coin is returned for the caller to record;
 // until it is recorded a stop leaves it out of the wallet (bweb fund -txid
 // takes it back).
-func (p *Publisher) build(ctx context.Context, sats uint64, n int, make func(fee mint.Input) (*transaction.Transaction, error)) (*transaction.Transaction, *bwallet.Output, error) {
+func (p *Publisher) build(ctx context.Context, sats uint64, n int, mk func(fee mint.Input) (*transaction.Transaction, error)) (*transaction.Transaction, *bwallet.Output, error) {
 	p.readTip(ctx)
 	payer := p.newPayer()
 	need := sats + p.room(n)
@@ -331,7 +331,7 @@ func (p *Publisher) build(ctx context.Context, sats uint64, n int, make func(fee
 		}
 		return nil, nil, err
 	}
-	tx, err := make(fee)
+	tx, err := mk(fee)
 	if err != nil {
 		payer.GiveBack()
 		return nil, nil, err

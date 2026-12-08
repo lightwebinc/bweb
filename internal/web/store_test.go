@@ -68,7 +68,7 @@ func TestStoreList(t *testing.T) {
 			}
 		}
 		more := after == ""
-		fmt.Fprintf(w, `<?xml version="1.0"?><ListBucketResult><IsTruncated>%t</IsTruncated>%s</ListBucketResult>`, more, b.String())
+		_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><ListBucketResult><IsTruncated>%t</IsTruncated>%s</ListBucketResult>`, more, b.String())
 	}))
 	defer srv.Close()
 	s, err := NewS3Store(StoreConfig{Endpoint: srv.URL, Region: "us-east-1", AccessKey: "AK", Secret: "sk"})

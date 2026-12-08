@@ -2,11 +2,12 @@ package web
 
 import (
 	"bufio"
-	"github.com/lightwebinc/bweb/internal/abuse"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lightwebinc/bweb/internal/abuse"
 )
 
 // Deny is what a server refuses to serve: a site by its identifier, every
@@ -38,7 +39,7 @@ func (d *Deny) load() error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return err

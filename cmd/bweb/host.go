@@ -37,10 +37,10 @@ var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, 
 func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	switch args[0] {
 	case "help":
-		fmt.Fprintln(out, hostUsage)
+		_, _ = fmt.Fprintln(out, hostUsage)
 		return nil
 	case "version":
-		fmt.Fprintln(out, "bweb "+version)
+		_, _ = fmt.Fprintln(out, "bweb "+version)
 		return nil
 	case "site":
 		return siteCmd(ctx, args, out)
@@ -73,7 +73,7 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("init: %w", err)
 		}
-		fmt.Fprintln(out, "identity", id)
+		_, _ = fmt.Fprintln(out, "identity", id)
 		return nil
 	}
 	if *cfgPath == "" {
@@ -98,15 +98,15 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	defer h.Close()
 	balance := func() {
 		n, sats := h.Balance()
-		fmt.Fprintf(out, "wallet %d output(s), %d satoshis\n", n, sats)
+		_, _ = fmt.Fprintf(out, "wallet %d output(s), %d satoshis\n", n, sats)
 	}
 	if args[0] == "address" {
 		addr, err := h.Address()
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "identity", h.Identity())
-		fmt.Fprintln(out, "fund address", addr)
+		_, _ = fmt.Fprintln(out, "identity", h.Identity())
+		_, _ = fmt.Fprintln(out, "fund address", addr)
 		balance()
 		return nil
 	}
@@ -127,7 +127,7 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%d coinbase output(s) taken\n", n)
+		_, _ = fmt.Fprintf(out, "%d coinbase output(s) taken\n", n)
 		balance()
 		return nil
 	}
@@ -147,7 +147,7 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	if !res.Mined {
 		mined = "not mined yet (held until it mines)"
 	}
-	fmt.Fprintf(out, "%s %s: %d output(s) to the fund address, %d taken (%d satoshis), %d already held, %d spent\n",
+	_, _ = fmt.Fprintf(out, "%s %s: %d output(s) to the fund address, %d taken (%d satoshis), %d already held, %d spent\n",
 		res.Txid, mined, res.Paying, res.Added, res.Satoshis, res.Held, res.Spent)
 	balance()
 	return nil

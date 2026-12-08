@@ -70,9 +70,9 @@ func anchorWith(ctx context.Context, d delegate.Decider, pc web.PublisherConfig,
 	}
 	for _, o := range outcomes {
 		if o.Allow {
-			fmt.Fprintf(out, "delegate %s: allowed %s (receipt %s)\n", short(o.Key), delegate.Permission(id), o.Receipt)
+			_, _ = fmt.Fprintf(out, "delegate %s: allowed %s (receipt %s)\n", short(o.Key), delegate.Permission(id), o.Receipt)
 		} else {
-			fmt.Fprintf(out, "delegate %s: held: %s\n", short(o.Key), o.Reason)
+			_, _ = fmt.Fprintf(out, "delegate %s: held: %s\n", short(o.Key), o.Reason)
 		}
 	}
 	bin := pc.Bstore
@@ -97,7 +97,7 @@ func anchorWith(ctx context.Context, d delegate.Decider, pc web.PublisherConfig,
 	if dry {
 		args = append(args, "-dry-run")
 	}
-	fmt.Fprintf(out, "running %s %v\n", bin, args)
+	_, _ = fmt.Fprintf(out, "running %s %v\n", bin, args)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {

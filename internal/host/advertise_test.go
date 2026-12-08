@@ -1056,7 +1056,7 @@ func TestAdvertiseLeavesExpired(t *testing.T) {
 	r.eng.mu.Unlock()
 	r.now = r.now.Add(48 * time.Hour)
 	took := len(r.took())
-	a, h = r.advertiser()
+	a, _ = r.advertiser()
 	a.Pass(context.Background())
 	if len(r.took()) != took || strings.Contains(strings.Join(r.logs, "\n"), "publishing it again") {
 		t.Fatalf("an expired advertisement was published again: %v", r.logs)

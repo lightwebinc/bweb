@@ -6,10 +6,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/lightwebinc/bweb/siterec"
 	"io"
 	"os"
 	"strings"
+
+	"github.com/lightwebinc/bweb/siterec"
 
 	"github.com/lightwebinc/bweb/internal/host"
 	"github.com/lightwebinc/bweb/internal/web"
@@ -42,7 +43,7 @@ The configuration's publisher block names the wallet (bweb address -publisher, b
 // siteCmd runs bweb site.
 func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 2 || args[1] == "help" || args[1] == "-h" {
-		fmt.Fprintln(out, siteUsage)
+		_, _ = fmt.Fprintln(out, siteUsage)
 		return nil
 	}
 	cmd := args[1]
@@ -88,7 +89,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p.Logf = func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
+	p.Logf = func(f string, a ...any) { _, _ = fmt.Fprintf(out, f+"\n", a...) }
 	if cmd == "anchor" {
 		return siteAnchor(ctx, cfg, h, p, *site, *dry, out)
 	}
@@ -145,7 +146,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 		}
 		id, err := p.Mint(ctx, s)
 		if id != "" {
-			fmt.Fprintln(out, "site", id)
+			_, _ = fmt.Fprintln(out, "site", id)
 		}
 		return err
 	case "update":
@@ -194,7 +195,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	if *site == "" {
 		for _, id := range p.Sites() {
 			st, _ := p.Site(id)
-			fmt.Fprintln(out, id, describe(&st))
+			_, _ = fmt.Fprintln(out, id, describe(&st))
 		}
 		return nil
 	}

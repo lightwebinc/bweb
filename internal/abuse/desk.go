@@ -228,13 +228,13 @@ func (d *Desk) lock() (func(), error) {
 		return nil, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
+		_ = f.Close()
 		d.mu.Unlock()
 		return nil, err
 	}
 	return func() {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		f.Close()
+		_ = f.Close()
 		d.mu.Unlock()
 	}, nil
 }
@@ -256,7 +256,7 @@ func endsWithNewline(path string) bool {
 	if err != nil {
 		return true // absent or unreadable: appendFile creates it or fails
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || info.Size() == 0 {
 		return true
@@ -310,7 +310,7 @@ func (d *Desk) log() ([]Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var out []Action
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
@@ -344,7 +344,7 @@ func appendFile(path, s string) error {
 		return err
 	}
 	if _, err := f.WriteString(s); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()

@@ -112,7 +112,7 @@ func (r *Racer) Audit(ctx context.Context, id string) error {
 		// What a run before this one recorded and did not publish.
 		for i := range rc.Audits {
 			if at := &rc.Audits[i]; at.Samples > 0 && at.Outcome == "" && at.Ad != "" {
-				r.publishAudit(ctx, id, rc, at)
+				_ = r.publishAudit(ctx, id, rc, at)
 			}
 		}
 	}
@@ -123,8 +123,8 @@ func (r *Racer) Audit(ctx context.Context, id string) error {
 		}
 		a := Audit{Host: py.Host, At: r.Now().Unix(), Token: hex.EncodeToString(token[:])}
 		cur := found[py.Host]
-		switch {
-		case cur == nil:
+		switch cur {
+		case nil:
 			a.Why = "no longer advertises the site"
 		default:
 			a.Ad, a.URL = cur.ad, cur.url

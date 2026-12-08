@@ -34,7 +34,7 @@ func whoisCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	line := func(k, v string) {
 		if v != "" {
-			fmt.Fprintf(out, "%-8s %s\n", k, v)
+			_, _ = fmt.Fprintf(out, "%-8s %s\n", k, v)
 		}
 	}
 	line("url", w.URL)

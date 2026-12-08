@@ -630,8 +630,8 @@ func (r *Racer) discover(ctx context.Context, rc *Race) (map[string]*seen, error
 }
 
 // commitment is the race's commitment C.
-func (rc *Race) commitment() ([32]byte, error) {
-	h, err := chainHash(rc.Terms.Txid)
+func (r *Race) commitment() ([32]byte, error) {
+	h, err := chainHash(r.Terms.Txid)
 	if err != nil {
 		return [32]byte{}, err
 	}

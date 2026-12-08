@@ -80,7 +80,10 @@ func TestAbuseDesk(t *testing.T) {
 	// A stranger's report waits.
 	w = postReport(s, signed(t, stranger, "host:one.example", "phishing"), "192.0.2.1")
 	var ans map[string]string
-	if json.Unmarshal(w.Body.Bytes(), &ans); w.Code != 200 || ans["status"] != "queued" {
+	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 200 || ans["status"] != "queued" {
 		t.Fatalf("a stranger's report: %d %s", w.Code, w.Body.String())
 	}
 	queued := ans["id"]
@@ -91,7 +94,10 @@ func TestAbuseDesk(t *testing.T) {
 	// A recognized reporter's is applied at once: the home page by its hash.
 	home := sha256.Sum256([]byte("home"))
 	w = postReport(s, signed(t, trusted, "sha256:"+hex.EncodeToString(home[:]), "malware"), "192.0.2.1")
-	if json.Unmarshal(w.Body.Bytes(), &ans); w.Code != 200 || ans["status"] != "applied" {
+	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 200 || ans["status"] != "applied" {
 		t.Fatalf("a recognized report: %d %s", w.Code, w.Body.String())
 	}
 	w = get(s, "GET", "one.example", "/")

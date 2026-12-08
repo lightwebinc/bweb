@@ -105,7 +105,7 @@ func TestStoreMetrics(t *testing.T) {
 		a, err := st.Read(ctx, "b", key, false, http.Header{})
 		if err == nil {
 			_, _ = io.Copy(io.Discard, a.Body)
-			a.Body.Close()
+			_ = a.Body.Close()
 		}
 		return err
 	}
@@ -155,6 +155,6 @@ func TestStoreMetrics(t *testing.T) {
 // canceledStore answers every read as a store does for a reader that left.
 type canceledStore struct{}
 
-func (canceledStore) Read(ctx context.Context, _, _ string, _ bool, _ http.Header) (*Answer, error) {
+func (canceledStore) Read(_ context.Context, _, _ string, _ bool, _ http.Header) (*Answer, error) {
 	return nil, context.Canceled
 }

@@ -31,7 +31,7 @@ func checkCmd(ctx context.Context, args []string, out io.Writer) error {
 	cfgPath := fs.String("config", "", "the configuration file")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(out, checkUsage)
+			_, _ = fmt.Fprintln(out, checkUsage)
 			return nil
 		}
 		return fmt.Errorf("%w\n%s", err, checkUsage)

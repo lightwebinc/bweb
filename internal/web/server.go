@@ -189,11 +189,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 		return site.ID
 	}
 	if a.Status == http.StatusNotFound {
-		a.Body.Close()
+		_ = a.Body.Close()
 		// A path that names a directory without its slash is sent to it.
 		if !dir && key != "" {
 			if d, err := s.store.Read(r.Context(), site.Bucket, key+"/"+site.Index, true, nil); err == nil {
-				d.Body.Close()
+				_ = d.Body.Close()
 				if d.Status == http.StatusOK {
 					target := p + "/"
 					if r.URL.RawQuery != "" {
@@ -204,10 +204,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 				}
 			}
 		}
-		s.notFound(w, r.Context(), site, head)
+		s.notFound(r.Context(), w, site, head)
 		return site.ID
 	}
-	defer a.Body.Close()
+	defer func() { _ = a.Body.Close() }()
 	if s.denied(a) {
 		s.unavailable(w, "object")
 		return site.ID
@@ -223,10 +223,10 @@ func (s *Server) denied(a *Answer) bool {
 }
 
 // notFound answers 404 with the site's error document, when it has one.
-func (s *Server) notFound(w http.ResponseWriter, ctx context.Context, site *Site, head bool) {
+func (s *Server) notFound(ctx context.Context, w http.ResponseWriter, site *Site, head bool) {
 	if site.Error != "" {
 		if a, err := s.store.Read(ctx, site.Bucket, site.Error, head, nil); err == nil {
-			defer a.Body.Close()
+			defer func() { _ = a.Body.Close() }()
 			if a.Status == http.StatusOK && !s.denied(a) {
 				// The error document is not the thing asked for: it carries
 				// no validator a cache could pin to the missing path.
@@ -391,7 +391,7 @@ func hexRoot(s string) bool {
 		return false
 	}
 	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}

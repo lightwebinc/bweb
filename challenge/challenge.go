@@ -408,7 +408,7 @@ func (c *Challenge) status(ctx context.Context, base, path string, want int) err
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode != want {
 		return fmt.Errorf("status %d, want %d", res.StatusCode, want)
@@ -460,7 +460,7 @@ func (c *Challenge) sample(ctx context.Context, base, path, key string, want int
 	if err != nil {
 		return fmt.Errorf("the store, asked for %s: %w", key, err), nil
 	}
-	head.Body.Close()
+	_ = head.Body.Close()
 	if head.Status == http.StatusNotFound {
 		return errNoObject, nil
 	}
@@ -484,7 +484,7 @@ func (c *Challenge) sample(ctx context.Context, base, path, key string, want int
 	if err != nil {
 		return fmt.Errorf("the store, asked for %s: %w", key, err), nil
 	}
-	defer ref.Body.Close()
+	defer func() { _ = ref.Body.Close() }()
 	if ref.Status == http.StatusNotFound {
 		return errNoObject, nil
 	}
@@ -501,7 +501,7 @@ func (c *Challenge) sample(ctx context.Context, base, path, key string, want int
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if rng != "" {
 		want = http.StatusPartialContent
 	}

@@ -49,12 +49,12 @@ func recordServer(t *testing.T, sites ...Site) (*Server, *Records, *engine, *[]s
 	}
 	srv := NewServer(cfg, st, &Deny{})
 	var lines []string
-	srv.logf = func(f string, a ...any) { lines = append(lines, f) }
+	srv.logf = func(f string, _ ...any) { lines = append(lines, f) }
 	rec := NewRecords(cfg, srv)
 	if rec == nil {
 		t.Fatal("no record sites")
 	}
-	rec.logf = func(f string, a ...any) { lines = append(lines, f) }
+	rec.logf = func(f string, _ ...any) { lines = append(lines, f) }
 	e := &engine{outs: map[string][]lookup.Output{}}
 	rec.ask = e.ask
 	return srv, rec, e, &lines

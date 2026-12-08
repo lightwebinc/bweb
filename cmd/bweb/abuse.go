@@ -40,7 +40,7 @@ Categories: ` + "phishing, malware, csam, copyright, fraud, harassment, spam, ot
 // abuseCmd runs bweb abuse.
 func abuseCmd(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 2 || args[1] == "help" || args[1] == "-h" {
-		fmt.Fprintln(out, abuseUsage)
+		_, _ = fmt.Fprintln(out, abuseUsage)
 		return nil
 	}
 	cmd := args[1]
@@ -74,20 +74,20 @@ func abuseCmd(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		if _, err := f.WriteString(k.Hex() + "\n"); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		if err := f.Close(); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%x\n", k.PubKey().Compressed())
+		_, _ = fmt.Fprintf(out, "%x\n", k.PubKey().Compressed())
 		return nil
 	case "hash":
 		kind, value, err := abuse.ParseEntry(*target)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(out, abuse.Hashed(kind, value))
+		_, _ = fmt.Fprintln(out, abuse.Hashed(kind, value))
 		return nil
 	case "report":
 		if *keyFile == "" || *node == "" || *target == "" || *category == "" {
@@ -115,12 +115,12 @@ func abuseCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		ans, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		if res.StatusCode != http.StatusOK {
 			return fmt.Errorf("the node answered %d: %s", res.StatusCode, strings.TrimSpace(string(ans)))
 		}
-		fmt.Fprintf(out, "%s", ans)
+		_, _ = fmt.Fprintf(out, "%s", ans)
 		return nil
 	case "queue", "act", "log":
 	default:
@@ -147,10 +147,10 @@ func abuseCmd(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		for _, r := range q {
-			fmt.Fprintf(out, "%s  %s  %-10s %s  reporter %s  evidence %q\n", r.ID(), time.Unix(r.Created, 0).UTC().Format(time.RFC3339),
+			_, _ = fmt.Fprintf(out, "%s  %s  %-10s %s  reporter %s  evidence %q\n", r.ID(), time.Unix(r.Created, 0).UTC().Format(time.RFC3339),
 				r.Category, r.Target, r.Reporter[:16], r.Evidence)
 		}
-		fmt.Fprintf(out, "%d queued\n", len(q))
+		_, _ = fmt.Fprintf(out, "%d queued\n", len(q))
 	case "act":
 		if *report == "" {
 			return errors.New("act needs -report")
@@ -159,7 +159,7 @@ func abuseCmd(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%s %s (report %s), signed by %s\n", a.Decision, a.Entry, a.Report[:16], a.Operator[:16])
+		_, _ = fmt.Fprintf(out, "%s %s (report %s), signed by %s\n", a.Decision, a.Entry, a.Report[:16], a.Operator[:16])
 	case "log":
 		acts, err := op.Desk.Log()
 		if err != nil {
@@ -171,7 +171,7 @@ func abuseCmd(ctx context.Context, args []string, out io.Writer) error {
 			if !a.Verify() {
 				ok, bad = "BAD SIGNATURE", bad+1
 			}
-			fmt.Fprintf(out, "%s  %-7s %-40s report %s  %s  %s\n", time.Unix(a.Time, 0).UTC().Format(time.RFC3339), a.Decision, a.Entry,
+			_, _ = fmt.Fprintf(out, "%s  %-7s %-40s report %s  %s  %s\n", time.Unix(a.Time, 0).UTC().Format(time.RFC3339), a.Decision, a.Entry,
 				a.Report[:16], a.How, ok)
 		}
 		if bad > 0 {

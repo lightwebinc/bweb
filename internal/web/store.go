@@ -222,11 +222,11 @@ func (s *S3Store) read(ctx context.Context, bucket, key string, head bool, cond 
 		// The store is shedding load (a gateway's SlowDown names the bound
 		// that refused in its body).
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
-		res.Body.Close()
+		_ = res.Body.Close()
 		return nil, fmt.Errorf("%w: %s", ErrSlowDown, slowDownBound(body))
 	default:
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
-		res.Body.Close()
+		_ = res.Body.Close()
 		return nil, fmt.Errorf("store: %s %s: %s", method, path, res.Status)
 	}
 	a := &Answer{Status: res.StatusCode, Header: http.Header{}, Root: res.Header.Get("X-Amz-Meta-Bstore-Root"), Body: res.Body}
@@ -307,7 +307,7 @@ func (s *S3Store) List(ctx context.Context, bucket, after string) ([]Object, boo
 	if err != nil {
 		return nil, false, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxListing+1))
 	if err != nil {
 		return nil, false, err
