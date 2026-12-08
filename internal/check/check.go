@@ -83,7 +83,7 @@ type Checker struct {
 
 	// Engine and AskTTL keep the engine carrying each checked site's
 	// topics, one ask a site (bweb-check-<site>); a zero AskTTL asks
-	// nothing. Keep is web.KeepAsking unless set.
+	// nothing. Keep is bcommon's engineask.Keep unless set.
 	Engine string
 	AskTTL time.Duration
 	Keep   func(ctx context.Context, a *engineask.Asker, after <-chan struct{}) <-chan struct{}
@@ -218,7 +218,7 @@ func (c *Checker) init() {
 			c.Logf = func(string, ...any) {}
 		}
 		if c.Keep == nil {
-			c.Keep = web.KeepAsking
+			c.Keep = engineask.Keep
 		}
 		if c.Resolve == nil {
 			c.Resolve = func(ctx context.Context, host string) ([]string, error) {
