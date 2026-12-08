@@ -352,6 +352,10 @@ answers to and how it is served ([spec.md](spec.md) section 2). Nodes that
 serve the site read that record; the owner changes the site everywhere by
 minting the record's next token.
 
+The block sits in a whole configuration file: every command that reads the
+file checks all of it, so a publisher's file also carries `listen` and a
+`store` block, as a node's does.
+
 ```json
 "publisher": {
   "data": "/var/lib/bweb-publisher",
@@ -593,7 +597,7 @@ A report is JSON: `version` 1, `reporter` (a compressed key, hex),
 `sha256:`), `category` (phishing, malware, csam, copyright, fraud,
 harassment, spam, other), `evidence` (a reference, at most 2,048 bytes),
 `jurisdiction`, `action` (`refuse`), `created` (Unix seconds, within the
-last 30 days), and `signature`: the reporter's DER signature, hex, over the
+last 30 days and at most 10 minutes ahead of the node's clock), and `signature`: the reporter's DER signature, hex, over the
 SHA-256 of these lines joined by newlines: `bweb abuse report v1`, the
 version, the reporter, the target, the category, the SHA-256 of the
 evidence in hex, the jurisdiction, the action, the created time.

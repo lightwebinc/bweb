@@ -16,7 +16,7 @@ import (
 )
 
 const siteUsage = `bweb site mint -config FILE -bucket NAME -bucket-id HEX -hosts a.example,b.example [settings]
-                                  start a site: prints its id, then mints its first token
+                                  start a site and mint its first token: the last line printed is its id
 bweb site update -config FILE -site ID [settings]
                                   mint the site's next token; a setting not given keeps its value
 bweb site publish -config FILE [-site ID]
@@ -28,11 +28,13 @@ bweb site anchor -config FILE -site ID [-dry-run]
                                   anchor the site's bucket, applying a delegate's entries only
                                   while publisher.org's borg organization allows it
                                   bweb/write/<site>; the others are held (bstore anchor
-                                  -hold-writer) and every signed receipt is kept
+                                  -only-writer) and every signed receipt is kept
 
 settings: -index index.html  -error 404.html  -public=true  -headers rules.json
-          rules.json is header rules as in the server's configuration:
+          rules.json is header rules in the form of the server's configuration:
           [{"prefix": "/assets/", "set": {"Cache-Control": "max-age=3600"}}]
+          A record is stricter than a node's own file: it also refuses Content-Type
+          and Last-Modified, and a prefix starts with /
 
 The configuration's publisher block names the wallet (bweb address -publisher, bweb fund
 -publisher), the bucket owner's identity and the engines.`
