@@ -1,7 +1,7 @@
 # The bweb server.
 #   docker build -t ghcr.io/lightwebinc/bweb .
 #   docker run --rm -v ./bweb.json:/etc/bweb/bweb.json:ro -p 8480:8480 ghcr.io/lightwebinc/bweb
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:cf2fc05a29c7c40e7e14c6528ed5ca016d2b82daa1104c8004d9679589c7ed4d AS builder
 WORKDIR /src
 ENV GOWORK=off
 # git, so a module tag the public proxy cannot fetch yet (a release of our
