@@ -538,7 +538,7 @@ ask in their terms.
 | `the race's deadline has not come` | a reclaim before the deadline | wait until `reclaimable_from_height` |
 | `the hosting output is spent by ..., which this race did not make` | the bounty went to a transaction no race of this wallet built; the race reads `spent` | nothing to do for this race; check that no second copy of the wallet is in use, then `bweb race open` again |
 | `its hosting output is spent by ..., which the chain did not serve` | the chain source named the spending transaction and did not return it; nothing is decided and the recorded transaction is kept | run the command again |
-| `the chain does not say whether the hosting output is spent` | a settlement or a reclaim was refused and the chain source did not answer who spent the bounty; nothing is decided and the recorded transaction is kept | run the command again once the chain source answers |
+| `the chain does not say whether the hosting output is spent` | a settlement or a reclaim was refused and the chain source did not answer who spent the bounty; nothing is decided and the recorded transaction is kept | run the command again once the chain source answers. If `host.chain` names a source that never says who spent an output, set it to one that does (`woc:<network>` or `asset:URL`) and run the command again |
 | `settlement ... was refused and is dropped; run the race again` | the network refused the settlement for good and the bounty is unspent; its fee coin is back in the wallet | run the race again |
 | `reclaim ... was refused and is dropped` | the same, for a reclaim | run `bweb race reclaim` again |
 | `listen is required` | the file has no `listen` | add one (section 3) |

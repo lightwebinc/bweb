@@ -15,8 +15,12 @@ until 1.0, a minor release may change the configuration.
   while the chain source did not answer was dropped, the next run ended
   the race as `spent`, and its servers were never remitted.
 - A dropped settlement or reclaim is kept beside the race (`dropped` in
-  `races.json`). A later run that finds the hosting output spent by it, or
-  by a transaction of the same effect, adopts it.
+  `races.json`, the last 8 of a race). A run that finds the hosting output
+  spent by one of them, or by a transaction of the same effect, adopts it,
+  also when another settlement or reclaim was on record by then: the one
+  on record is given up and its fee coin returns to the wallet.
+- `bweb race reclaim` before the deadline on a race that reads `spent`
+  leaves the race as it is.
 - A reclaim that mined under another id (re-encoded) is adopted: the race
   ends `reclaimed` and its change is in the wallet. Before, the race ended
   as `spent` and the wallet never learned of the coin.

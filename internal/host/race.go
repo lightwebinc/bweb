@@ -119,13 +119,27 @@ type Settlement struct {
 	Dropped []string `json:"dropped,omitempty"`
 }
 
-// Dropped is what a race built, sent and gave up. The coin each names went
-// back to the wallet when it was dropped, and is taken out of it again if
-// the transaction turns out to have mined.
+// Dropped is one transaction a race built, sent and gave up: a settlement
+// or a reclaim. The coin it names went back to the wallet when it was
+// dropped, and is taken out of it again if the transaction turns out to
+// have mined.
 type Dropped struct {
 	Settlement *Settlement `json:"settlement,omitempty"`
 	Reclaim    *Tx         `json:"reclaim,omitempty"`
 }
+
+// tx is the transaction of a dropped entry.
+func (d Dropped) tx() *Tx {
+	if d.Settlement != nil {
+		return d.Settlement.Tx
+	}
+	return d.Reclaim
+}
+
+// maxDropped is how many dropped transactions a race keeps, the oldest
+// forgotten first. One forgotten that mines after all is not known as the
+// race's own: the race ends as spent.
+const maxDropped = 8
 
 // Race is one race as its publisher holds it. Its id is its terms
 // transaction's id; the hosting output is that transaction's output 0 and
@@ -152,12 +166,13 @@ type Race struct {
 	Cands      []*Cand     `json:"cands,omitempty"`
 	Settlement *Settlement `json:"settlement,omitempty"`
 	Reclaim    *Tx         `json:"reclaim,omitempty"`
-	// Dropped is the last settlement and the last reclaim the network
-	// refused while the hosting output read unspent. A copy of one that
-	// mines later, re-encoded, is known by it (spentBy).
-	Dropped *Dropped `json:"dropped,omitempty"`
-	State   string   `json:"state"`
-	Note    string   `json:"note,omitempty"`
+	// Dropped are the settlements and the reclaims the network refused
+	// while the hosting output read unspent, the last maxDropped of them.
+	// One that mines later, as built or re-encoded, is known by it
+	// (spentBy).
+	Dropped []Dropped `json:"dropped,omitempty"`
+	State   string    `json:"state"`
+	Note    string    `json:"note,omitempty"`
 	// Settled is when the publisher saw the settlement mined, Unix
 	// seconds: the paid servers' term runs from it. Audits are the
 	// challenges of the paid servers during it (audit.go).
@@ -1173,7 +1188,7 @@ func (r *Racer) settleRace(ctx context.Context, id string, rc *Race, found map[s
 	// (hostingSpentBy) holds nothing back: the network's answer to the
 	// settlement decides.
 	if spent, known := r.hostingSpentBy(ctx, id); known && spent != "" {
-		if err := r.spentBy(ctx, id, rc, spent); err != nil {
+		if err := r.spentBy(ctx, id, rc, spent, nil); err != nil {
 			return err
 		}
 		// A settlement dropped earlier had mined after all.
@@ -1292,7 +1307,7 @@ func (r *Racer) rival(ctx context.Context, id string, rec *Tx, tx *transaction.T
 	by, known := r.hostingSpentBy(ctx, id)
 	switch {
 	case !known:
-		return "", nil, false, fmt.Errorf("%w: the chain does not say whether the hosting output is spent", errUndecided)
+		return "", nil, false, fmt.Errorf("%w: the chain does not say whether the hosting output is spent (host.chain must be a source that answers who spent an output)", errUndecided)
 	case by == "":
 		return "", nil, false, nil
 	case strings.EqualFold(by, rec.Txid):
@@ -1324,46 +1339,50 @@ func (r *Racer) adopt(ctx context.Context, rec *Tx, by string, other *transactio
 }
 
 // spentBy decides a race with no transaction on record whose hosting
-// output the chain shows spent by the transaction by. A settlement or a
-// reclaim this race dropped, mined after all under another id, is taken
-// back as the race's own and finished; anything else ends the race as
-// spent. It answers nil only when the race ended settled or reclaimed.
-func (r *Racer) spentBy(ctx context.Context, id string, rc *Race, by string) error {
-	d := rc.Dropped
-	if d == nil || (d.Settlement == nil && d.Reclaim == nil) {
+// output the chain shows spent by the transaction by (other, when the
+// caller already read it). A settlement or a reclaim this race dropped,
+// mined after all as built or under another id, is taken back as the
+// race's own and finished; anything else ends the race as spent. It
+// answers nil only when the race ended settled or reclaimed. Every path
+// that finds the hosting output spent by something other than the
+// transaction on record ends here.
+func (r *Racer) spentBy(ctx context.Context, id string, rc *Race, by string, other *transaction.Transaction) error {
+	if len(rc.Dropped) == 0 {
 		return r.endSpent(id, rc, by)
 	}
-	other, err := r.chainTx(ctx, by)
-	if err != nil {
-		return fmt.Errorf("race %s: its hosting output is spent by %s, which the chain did not serve (run the command again): %w", id, by, err)
+	if other == nil {
+		var err error
+		if other, err = r.chainTx(ctx, by); err != nil {
+			return fmt.Errorf("race %s: its hosting output is spent by %s, which the chain did not serve (run the command again): %w", id, by, err)
+		}
 	}
-	is := func(rec *Tx) bool {
+	for i, d := range rc.Dropped {
+		rec := d.tx()
 		tx, err := transaction.NewTransactionFromHex(rec.RawHex)
 		if err != nil || (!strings.EqualFold(by, rec.Txid) && !paidrace.SameEffect(tx, other)) {
-			return false
+			continue
 		}
 		// The coin it took went back to the wallet at the drop, and the
-		// chain has spent it.
+		// chain has spent it. A transaction built since may hold it: then
+		// it is not in the wallet to take out.
 		if rec.Coin != nil {
 			if _, err := r.h.Wallet.Pool.Remove(*rec.Coin); err != nil {
 				r.Logf("race %s: taking the spent coin %s:%d out of the wallet: %v", id, rec.Coin.TxID, rec.Coin.Vout, err)
 			}
 		}
-		return true
-	}
-	switch {
-	case d.Settlement != nil && is(d.Settlement.Tx):
-		r.Logf("race %s: settlement %s, dropped earlier, mined as %s: adopted", id, d.Settlement.Tx.Txid, by)
-		rc.Settlement, d.Settlement = d.Settlement, nil
-		mp, height, err := r.adopt(ctx, rc.Settlement.Tx, by, other)
-		if err != nil {
-			return err
+		rc.Dropped = append(rc.Dropped[:i:i], rc.Dropped[i+1:]...)
+		if d.Settlement != nil {
+			r.Logf("race %s: settlement %s, dropped earlier, mined as %s: adopted", id, rec.Txid, by)
+			rc.Settlement, rc.Reclaim = d.Settlement, nil
+			mp, height, err := r.adopt(ctx, rec, by, other)
+			if err != nil {
+				return err
+			}
+			return r.settled(id, rc, mp, height)
 		}
-		return r.settled(id, rc, mp, height)
-	case d.Reclaim != nil && is(d.Reclaim):
-		r.Logf("race %s: reclaim %s, dropped earlier, mined as %s: adopted", id, d.Reclaim.Txid, by)
-		rc.Reclaim, d.Reclaim = d.Reclaim, nil
-		_, height, err := r.adopt(ctx, rc.Reclaim, by, other)
+		r.Logf("race %s: reclaim %s, dropped earlier, mined as %s: adopted", id, rec.Txid, by)
+		rc.Reclaim, rc.Settlement = d.Reclaim, nil
+		_, height, err := r.adopt(ctx, rec, by, other)
 		if err != nil {
 			return err
 		}
@@ -1374,15 +1393,24 @@ func (r *Racer) spentBy(ctx context.Context, id string, rc *Race, by string) err
 
 // drop gives up a recorded transaction the network refused while the
 // hosting output reads unspent: its coin goes back to the wallet, and the
-// transaction is kept in case a copy of it mines.
-func (r *Racer) drop(ctx context.Context, rc *Race, rec *Tx, keep func(*Dropped)) error {
+// transaction is kept in case it mines after all. A race keeps the last
+// maxDropped; the note says when an older one was forgotten.
+func (r *Racer) drop(ctx context.Context, rc *Race, d Dropped) error {
+	rec, what := d.tx(), "a reclaim"
+	if d.Settlement != nil {
+		what = "a settlement"
+	}
 	if err := r.returnCoin(ctx, rec.Txid, rec.Coin); err != nil {
 		return err
 	}
-	if rc.Dropped == nil {
-		rc.Dropped = &Dropped{}
+	rc.Dropped = append(rc.Dropped, d)
+	rc.Note = what + " was refused by the network and dropped"
+	if n := len(rc.Dropped) - maxDropped; n > 0 {
+		for _, old := range rc.Dropped[:n] {
+			rc.Note += fmt.Sprintf("; the dropped transaction %s is no longer kept (a race keeps %d)", old.tx().Txid, maxDropped)
+		}
+		rc.Dropped = append([]Dropped(nil), rc.Dropped[n:]...)
 	}
-	keep(rc.Dropped)
 	return nil
 }
 
@@ -1411,11 +1439,10 @@ func (r *Racer) finishSettlement(ctx context.Context, id string, rc *Race) error
 			return fmt.Errorf("settlement %s was refused (%w), and %w (run the race again)", s.Tx.Txid, err, rerr)
 		case by == "":
 			refused := s.Tx.Txid
-			if derr := r.drop(ctx, rc, s.Tx, func(d *Dropped) { d.Settlement = s }); derr != nil {
+			if derr := r.drop(ctx, rc, Dropped{Settlement: s}); derr != nil {
 				return fmt.Errorf("settlement %s was refused (%w): %w", refused, err, derr)
 			}
 			rc.Settlement = nil
-			rc.Note = "a settlement was refused by the network and dropped"
 			if serr := r.saveRaces(); serr != nil {
 				return fmt.Errorf("state: %w", serr)
 			}
@@ -1424,8 +1451,10 @@ func (r *Racer) finishSettlement(ctx context.Context, id string, rc *Race) error
 			if rerr := r.returnCoin(ctx, s.Tx.Txid, s.Tx.Coin); rerr != nil {
 				return fmt.Errorf("settlement %s was refused (%w): %w", s.Tx.Txid, err, rerr)
 			}
+			// The spender may be a transaction this race dropped earlier:
+			// then it is the race's own, and the race is finished by it.
 			rc.Settlement = nil
-			return r.endSpent(id, rc, by)
+			return r.spentBy(ctx, id, rc, by, other)
 		}
 		r.Logf("race %s: settlement %s mined re-encoded as %s: adopted", id, s.Tx.Txid, by)
 		if mp, height, err = r.adopt(ctx, s.Tx, by, other); err != nil {
@@ -1473,6 +1502,7 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 	if !ok {
 		return fmt.Errorf("no race %s in %s", id, racesPath(r.data))
 	}
+	again := false
 	switch {
 	case rc.State == RaceReclaimed:
 		return nil
@@ -1483,11 +1513,8 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 		if by, known := r.hostingSpentBy(ctx, id); !known || by != "" {
 			return fmt.Errorf("race %s: %s", id, rc.Note)
 		}
-		r.Logf("race %s: read spent, and the chain shows its hosting output unspent: closed, to be reclaimed", id)
-		rc.State, rc.Note = RaceClosed, "read spent, then unspent by the chain: closed"
-		if err := r.saveRaces(); err != nil {
-			return fmt.Errorf("state: %w", err)
-		}
+		// The race stays spent until the deadline check below has passed.
+		again = true
 	case rc.State == RaceSettled || rc.Settlement != nil:
 		return fmt.Errorf("race %s has a settlement, %s: bweb race run finishes it", id, rc.Settlement.Tx.Txid)
 	case rc.Terms.BumpHex == "":
@@ -1499,8 +1526,15 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 		if r.tip == 0 || uint64(r.tip) < at {
 			return fmt.Errorf("%w: height %d, reclaimable from %d", ErrBeforeDeadline, r.tip, at)
 		}
+		if again {
+			r.Logf("race %s: read spent, and the chain shows its hosting output unspent: closed, to be reclaimed", id)
+			rc.State, rc.Note = RaceClosed, "read spent, then unspent by the chain: closed"
+			if err := r.saveRaces(); err != nil {
+				return fmt.Errorf("state: %w", err)
+			}
+		}
 		if spent, known := r.hostingSpentBy(ctx, id); known && spent != "" {
-			return r.spentBy(ctx, id, rc, spent)
+			return r.spentBy(ctx, id, rc, spent, nil)
 		}
 		w := r.h.Wallet
 		terms, err := funding.Rebuild(rc.Terms.RawHex, rc.Terms.BumpHex, "")
@@ -1549,7 +1583,7 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 		case rerr != nil:
 			return fmt.Errorf("reclaim %s was refused (%w), and %w (run the command again)", rec.Txid, err, rerr)
 		case by == "":
-			if derr := r.drop(ctx, rc, rec, func(d *Dropped) { d.Reclaim = rec }); derr != nil {
+			if derr := r.drop(ctx, rc, Dropped{Reclaim: rec}); derr != nil {
 				return fmt.Errorf("reclaim %s was refused (%w): %w", rec.Txid, err, derr)
 			}
 			rc.Reclaim = nil
@@ -1562,7 +1596,7 @@ func (r *Racer) Reclaim(ctx context.Context, id string) error {
 				return fmt.Errorf("reclaim %s was refused (%w): %w", rec.Txid, err, rerr)
 			}
 			rc.Reclaim = nil
-			return r.endSpent(id, rc, by)
+			return r.spentBy(ctx, id, rc, by, other)
 		}
 		r.Logf("race %s: reclaim %s mined re-encoded as %s: adopted", id, rec.Txid, by)
 		if _, height, err = r.adopt(ctx, rec, by, other); err != nil {
