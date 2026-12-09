@@ -5,6 +5,8 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.16.1 - 2026-12-09
+
 ### Fixed
 
 - A settlement or a reclaim the network refused is dropped only when the
@@ -30,6 +32,12 @@ until 1.0, a minor release may change the configuration.
 - Documentation: the check that the hosting output is unspent, made before
   a settlement or a reclaim is built, is skipped when the chain source
   does not answer. 0.16.0 said `bweb race run` builds on nothing else.
+
+### Changed
+
+- bcommon v0.50.0 (was v0.48.0). Its `race` package pays nobody for a K
+  below 1, and reads two transactions as of the same effect only when
+  version, lock time and sequence numbers agree too.
 
 ## 0.16.0 - 2026-12-08
 
