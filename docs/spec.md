@@ -304,14 +304,37 @@ the race with at least `t`, one transaction spends the hosting output:
 | Fee | from another input of the publisher's; its change, when at or above the dust threshold, is the last output |
 | Layout | the hosting output is input 0; the output of the `i`-th paid rank is output `i - 1` |
 
-Before it builds a settlement the client asks the chain whether the hosting
-output is unspent, and builds on nothing else. A settlement is recorded
-before it is sent. One that mines under another id (the same outpoints
-spent in the same order, the same outputs made, other unlocking bytes) is
-the race's settlement all the same: the client takes the id that mined as
-the one it sent, and remits from it. A hosting output spent by any other
-transaction the race did not make ends the race as **spent**: nothing is
-left to pay from or to reclaim, and the site may race again.
+Before it builds a settlement or a reclaim the client asks the chain whether
+the hosting output is unspent. When the chain answers that it is spent, the
+client does not build. When the chain does not answer, the check is skipped:
+the client builds, and the network's own word on the transaction decides.
+
+A settlement or a reclaim is recorded before it is sent. One that mines
+under another id (the same outpoints spent in the same order, the same
+outputs made, other unlocking bytes) is the race's own all the same: the
+client takes the id that mined as the one it sent, remits from a
+settlement, and takes a reclaim's change into the wallet.
+
+What the client does with a recorded transaction the network refused for
+good depends on what the chain says spent the hosting output:
+
+| The chain says | The client |
+| --- | --- |
+| nothing (no answer, or the spender is named and not served) | decides nothing: the transaction stays on record and the next run asks again |
+| unspent | drops the transaction, returns its fee coin to the wallet, and keeps the dropped transaction beside the race |
+| spent by a transaction of the same effect | adopts it, as above |
+| spent by a transaction the race dropped earlier, or one of the same effect | adopts that one: a settlement settles the race and is remitted from, a reclaim ends it reclaimed. The transaction on record is given up and its fee coin returns to the wallet if the chain shows the coin unspent |
+| spent by any other transaction | ends the race as **spent**: nothing is left to pay from or to reclaim, and the site may race again |
+
+A race is never ended as spent on an answer the chain did not give. A
+client keeps the last 8 transactions a race dropped, settlements and
+reclaims together, and says so in the race's note when it stops keeping
+one. A run that finds the hosting output spent compares the spender with
+each of them before it ends the race, and adopts the one it matches by id
+or by effect. A dropped transaction the client no longer keeps is not
+known as the race's own if it mines. `bweb race reclaim` on a race that reads spent asks
+the chain once more: when the output reads unspent (the spend left the
+chain) and the deadline has come, the race is closed and reclaimed.
 
 **Remittance.** Once the settlement has mined, the publisher's client sends
 each payee a BRC-29 remittance, unicast, never on the plane: a `POST` to
