@@ -55,15 +55,15 @@ func InitAs(c web.HostConfig) (string, error) {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return "", err
 	}
-	// A directory that was there keeps its mode through MkdirAll.
-	if err := os.Chmod(data, 0o700); err != nil {
-		return "", err
-	}
 	unlock, err := lock(c)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
+	// A directory that was there keeps its mode through MkdirAll.
+	if err := os.Chmod(data, 0o700); err != nil {
+		return "", err
+	}
 	w, err := bwallet.Create(WalletDir(data), Profile)
 	if err != nil {
 		return "", err
@@ -147,7 +147,7 @@ func open(c web.HostConfig, identityFile string) (*Host, error) {
 		if _, err := os.Stat(identityFile); err != nil {
 			return nil, fmt.Errorf("identity_file: %w", err)
 		}
-		if err := os.MkdirAll(WalletDir(c.Data), 0o700); err != nil {
+		if err := os.MkdirAll(c.Data, 0o700); err != nil {
 			return nil, err
 		}
 	} else if _, err := os.Stat(WalletDir(c.Data)); err != nil {
@@ -156,6 +156,12 @@ func open(c web.HostConfig, identityFile string) (*Host, error) {
 	unlock, err := lock(c)
 	if err != nil {
 		return nil, err
+	}
+	if identityFile != "" {
+		if err := os.MkdirAll(WalletDir(c.Data), 0o700); err != nil {
+			unlock()
+			return nil, err
+		}
 	}
 	var w *bwallet.Embedded
 	if identityFile != "" {
