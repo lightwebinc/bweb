@@ -32,15 +32,6 @@ func wantInData(t *testing.T, what string, err error) {
 	}
 }
 
-// notInData fails when err is that refusal.
-func notInData(t *testing.T, what string, err error) {
-	t.Helper()
-	var e *host.IDInDataError
-	if errors.As(err, &e) {
-		t.Fatalf("%s: %v", what, err)
-	}
-}
-
 const storeBlock = `"listen":":8480","store":{"endpoint":"http://127.0.0.1:9000","access_key":"k","secret":"s"}`
 
 // writeFile writes body to path, its directory made first.
