@@ -257,9 +257,11 @@ for a publisher, its own gateway. A read the challenger itself could not
 judge (its own store did not answer) is not a failed read: another key
 is drawn in its place, and a store that serves nothing ends the challenge
 with no verdict. A URL whose
-address is loopback, private, link-local, shared (100.64.0.0/10), reserved
-for protocols or benchmarking (192.0.0.0/24, 198.18.0.0/15) or NAT64
-(64:ff9b::/96) fails unread unless the challenger allows it.
+address is not a public unicast address fails unread unless the challenger
+allows it: loopback, private, link-local, multicast, shared (100.64.0.0/10),
+"this network" (0.0.0.0/8), reserved (240.0.0.0/4, and 192.0.0.0/24 and
+198.18.0.0/15 for protocols and benchmarking), documentation, and the IPv6
+forms that carry an IPv4 address (NAT64 64:ff9b::/96, 6to4, Teredo).
 
 What a passed challenge proves: at that time, the site's proven bytes were
 answered from the advertised address within the first-byte bound. It does

@@ -143,19 +143,41 @@ func serve(t *testing.T, s *server) string {
 	return srv.URL
 }
 
-// The addresses a challenge does not dial unless told it may.
+// The addresses a challenge does not dial unless told it may: the rule is
+// bcommon's resolve.IsPublic, and these are the ranges it must go on
+// refusing here.
 func TestPublicAddr(t *testing.T) {
 	for _, a := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "100.127.255.254", "192.0.0.8",
-		"198.18.0.1", "198.19.255.254", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fc00::1", "ff02::1", "64:ff9b::a00:1", "::"} {
-		if publicAddr(net.ParseIP(a)) {
+		"198.18.0.1", "198.19.255.254", "0.0.0.0", "0.1.2.3", "224.0.0.1", "240.0.0.1", "255.255.255.255", "192.0.2.1", "198.51.100.1", "203.0.113.7",
+		"::1", "fe80::1", "fc00::1", "ff02::1", "64:ff9b::a00:1", "64:ff9b:1::1", "2001:db8::1", "2002:a00:1::1", "::", "::ffff:10.1.2.3", "::ffff:127.0.0.1"} {
+		if PublicAddr(net.ParseIP(a)) {
 			t.Errorf("%s is dialed", a)
 		}
 	}
-	for _, a := range []string{"203.0.113.7", "8.8.8.8", "100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1", "192.0.1.1", "2001:db8::1", "2606:4700::1"} {
-		if !publicAddr(net.ParseIP(a)) {
+	if PublicAddr(nil) {
+		t.Error("no address is dialed")
+	}
+	for _, a := range []string{"8.8.8.8", "100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1", "192.0.1.1", "2606:4700::1", "::ffff:8.8.8.8"} {
+		if !PublicAddr(net.ParseIP(a)) {
 			t.Errorf("%s is refused", a)
 		}
 	}
+}
+
+// A client that is not private refuses a non-public address at the dial,
+// before anything is sent, and a private one dials it.
+func TestClientRefusesNonPublic(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit = true }))
+	defer srv.Close()
+	if _, err := NewClient(false).Get(srv.URL); !errors.Is(err, errPrivate) || hit {
+		t.Fatalf("a loopback server: err %v, reached %v", err, hit)
+	}
+	resp, err := NewClient(true).Get(srv.URL)
+	if err != nil || !hit {
+		t.Fatalf("a private client: err %v, reached %v", err, hit)
+	}
+	_ = resp.Body.Close()
 }
 
 // What a challenge holds a server to, fault by fault, and what it does not

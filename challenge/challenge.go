@@ -24,11 +24,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/lightwebinc/bcommon/resolve"
 	"github.com/lightwebinc/bstore/storerec"
 
 	"github.com/lightwebinc/bweb/siterec"
@@ -147,7 +149,7 @@ func (r Result) Pass() bool { return r.Samples > 0 && r.Passed == r.Samples }
 var ErrNoKeys = errors.New("the site's bucket holds no object to sample")
 
 // errPrivate is a server address a challenge will not dial.
-var errPrivate = errors.New("the address is loopback, private or link-local (publisher.challenge_private allows it)")
+var errPrivate = errors.New("the address is not public: loopback, private, link-local, shared or reserved (publisher.challenge_private allows it)")
 
 // Prepare reads the site's keys from the store. It is called once, before
 // any server is challenged, so every server is sampled from the same keys.
@@ -194,11 +196,7 @@ func newClient(private func() bool) *http.Client {
 		if private() {
 			return nil
 		}
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			return err
-		}
-		if ip := net.ParseIP(host); ip == nil || !publicAddr(ip) {
+		if ap, err := netip.ParseAddrPort(address); err != nil || !resolve.IsPublic(ap.Addr()) {
 			return errPrivate
 		}
 		return nil
@@ -211,42 +209,16 @@ func newClient(private func() bool) *http.Client {
 	}
 }
 
-// notPublic are the address blocks a challenge does not dial beyond the
-// ones net.IP names itself: shared address space (RFC 6598), the IETF
-// protocol assignments (RFC 6890), benchmarking (RFC 2544) and the NAT64
-// prefix (RFC 6052), which maps onto IPv4 addresses of any kind.
-var notPublic = func() []*net.IPNet {
-	var out []*net.IPNet
-	for _, c := range []string{"100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "64:ff9b::/96"} {
-		_, n, err := net.ParseCIDR(c)
-		if err != nil {
-			panic(err)
-		}
-		out = append(out, n)
-	}
-	return out
-}()
-
-// PublicAddr reports an address NewClient(false) dials: not loopback,
-// private, link-local, multicast, unspecified, shared, reserved for
-// protocols or benchmarking, or NAT64. A caller with a client of its own
-// (a dialer pinned to one address, say) holds its addresses to the same
-// rule with it.
-func PublicAddr(ip net.IP) bool { return publicAddr(ip) }
-
-// publicAddr reports an address a challenge may dial without
-// challenge_private: not loopback, private, link-local, multicast,
-// unspecified, or in one of the notPublic blocks.
-func publicAddr(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return false
-	}
-	for _, n := range notPublic {
-		if n.Contains(ip) {
-			return false
-		}
-	}
-	return true
+// PublicAddr reports an address NewClient(false) dials. The rule is
+// bcommon's resolve.IsPublic, the one every client of this stack holds an
+// address from someone else to: a global unicast address that is not
+// loopback, private, link-local, shared, reserved, documentation, or one
+// that carries an IPv4 address inside it (NAT64, 6to4, Teredo). A caller
+// with a client of its own (a dialer pinned to one address, say) holds
+// its addresses to the same rule with it.
+func PublicAddr(ip net.IP) bool {
+	a, ok := netip.AddrFromSlice(ip)
+	return ok && resolve.IsPublic(a)
 }
 
 // budget is the most one server's whole challenge may take: each read its
