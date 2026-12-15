@@ -33,8 +33,8 @@ bweb whois [-engine URL] [-json] URL
 ` + leaseUsage
 
 // leaseUsage is the help for the lease flags, which every command that
-// opens a data directory takes (bweb race reads host_id from the file).
-const leaseUsage = `lease flags, on serving and on init, address, fund and site:
+// opens a data directory takes.
+const leaseUsage = `lease flags, on serving and on init, address, fund, site and race:
   -host-id ID     this host's identity for the data directory's lease, for a host
                   with no lasting identity of its own (a container); keep it the
                   same across restarts (key host_id in the host or publisher block)

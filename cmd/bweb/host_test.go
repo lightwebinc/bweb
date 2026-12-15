@@ -166,6 +166,24 @@ func TestRaceCommand(t *testing.T) {
 	if out, err := run(t, "race", "show", "-config", cfg); err != nil || out != "" {
 		t.Fatalf("show with no races: %q %v", out, err)
 	}
+
+	// race opens the publisher's directory under the lease flags.
+	other := `{"v":1,"host":"other.example","since":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(data, homelock.LeaseFile), []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "race", "show", "-config", cfg); !errors.Is(err, homelock.ErrLeased) || !strings.Contains(err.Error(), "-take-lease") {
+		t.Fatalf("race on another host's lease: %v", err)
+	}
+	if out, err := run(t, "race", "show", "-config", cfg, "-take-lease", "-host-id", "instance-a"); err != nil || out != "" {
+		t.Fatalf("race -take-lease: %q %v", out, err)
+	}
+	if _, err := run(t, "race", "show", "-config", cfg, "-host-id", "instance-a"); err != nil {
+		t.Fatalf("race -host-id: %v", err)
+	}
+	if _, err := run(t, "race", "show", "-config", cfg); !errors.Is(err, homelock.ErrLeased) {
+		t.Fatalf("race without the lease's host id: %v", err)
+	}
 }
 
 // bweb check refuses a file without a check block, and otherwise answers

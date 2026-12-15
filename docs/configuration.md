@@ -248,10 +248,9 @@ So the first process that takes the directory also writes the file `lease`,
 naming this host, and the lease stays when the process ends. A process on
 another host is refused with the name of the host that holds the lease.
 
-Serving (with a `host` block), `init`, `address`, `fund` and `site` take
-`-take-lease` and `-host-id ID`. `bweb race` reads `host_id` from the file
-and takes no lease flag: move the lease first with `bweb address -publisher
--take-lease`. To move a data directory to another host:
+Serving (with a `host` block), `init`, `address`, `fund`, `site` and `race`
+take `-take-lease` and `-host-id ID`. To move a data directory to another
+host:
 
 1. Stop every bweb process that uses it on the old host (the serving node
    too).
