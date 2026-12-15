@@ -16,10 +16,12 @@ until 1.0, a minor release may change the configuration.
 
 ### Fixed
 
-- A command refused the data directory (another process, or another
-  host's lease) changes nothing in it: `init` sets the directory's mode,
-  and a publisher with `identity_file` makes the wallet's directory, only
-  once the lock is held.
+- A command refused an existing data directory (another process holds
+  it, or another host's lease) no longer changes the directory's mode
+  (`init`) or creates `wallet/` in it (a publisher with `identity_file`):
+  both now happen only once the lock is held. A refused command can still
+  create the data directory itself and its `lock` file, which the lock
+  needs.
 
 ### Added
 

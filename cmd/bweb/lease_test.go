@@ -75,10 +75,10 @@ func TestHostIDInsideDataPublisher(t *testing.T) {
 	if out, err := run(t, "race", "show", "-config", cfg, "-take-lease", "-host-id", "instance-a"); err != nil || out != "" {
 		t.Fatalf("race -host-id over the file's host_id: %q %v", out, err)
 	}
-	_, err = run(t, "site", "show", "-config", cfg, "-host-id", "instance-a")
-	notInData(t, "site -host-id over the file's host_id", err)
-	if errors.Is(err, homelock.ErrLeased) {
-		t.Fatalf("site -host-id: %v", err)
+	// The lease race took is instance-a's: site opens the directory under
+	// it and shows that the wallet holds no site.
+	if out, err := run(t, "site", "show", "-config", cfg, "-host-id", "instance-a"); err != nil || out != "" {
+		t.Fatalf("site -host-id over the file's host_id: %q %v", out, err)
 	}
 }
 
@@ -188,6 +188,9 @@ func TestLockBeforeChanges(t *testing.T) {
 	other := `{"v":1,"host":"other.example","since":"2026-01-01T00:00:00Z"}` + "\n"
 	data := filepath.Join(dir, "data")
 	if err := os.Mkdir(data, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(data, 0o750); err != nil { // whatever the umask
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(data, homelock.LeaseFile), other)
