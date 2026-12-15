@@ -60,6 +60,10 @@ func serve() int {
 	if err != nil {
 		log.Fatalf("bweb: %v", err)
 	}
+	if err := checkServeLease(cfg, leaseFlagsSet(flag.CommandLine)); err != nil {
+		log.Printf("bweb: %v", err)
+		return 2
+	}
 	if cfg.Listen == "" {
 		log.Fatalf("bweb: %s has no listen: it is a checker's configuration (bweb check -config %s)", *cfgPath, *cfgPath)
 	}
@@ -152,6 +156,11 @@ func serve() int {
 		// would open it beside the server is refused.
 		lease(&cfg.Host)
 		h, err := host.Open(cfg.Host)
+		var ec interface{ ExitCode() int }
+		if errors.As(err, &ec) {
+			log.Printf("bweb: host: %v", err)
+			return ec.ExitCode() // the deferred calls close the store
+		}
 		if err != nil {
 			fatal("bweb: host: %v", err)
 		}

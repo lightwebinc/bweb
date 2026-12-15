@@ -37,9 +37,27 @@ bweb whois [-engine URL] [-json] URL
 const leaseUsage = `lease flags, on serving and on init, address, fund, site and race:
   -host-id ID     this host's identity for the data directory's lease, for a host
                   with no lasting identity of its own (a container); keep it the
-                  same across restarts (key host_id in the host or publisher block)
+                  same across restarts (key host_id in the host or publisher block,
+                  in a file outside the data directory; there is no environment variable)
   -take-lease     move the data directory's lease to this host: once, after
                   nothing on the host that holds it uses the directory`
+
+// leaseFlagsSet reports whether -take-lease or -host-id was given on fs.
+func leaseFlagsSet(fs *flag.FlagSet) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "take-lease" || f.Name == "host-id" })
+	return set
+}
+
+// checkServeLease refuses the lease flags on a node that opens no data
+// directory (no host.url): there is no lease for them to act on, and an
+// operator who passed them meant something that would not happen.
+func checkServeLease(c *web.Config, set bool) error {
+	if set && c.Host.URL == "" {
+		return errors.New("-take-lease and -host-id act on the data directory a node advertises from (host.url); this configuration opens none. Use them with bweb address, fund, site or race")
+	}
+	return nil
+}
 
 // leaseFlags adds -take-lease and -host-id to fs. The returned function
 // applies them to a block of the configuration: -host-id over its host_id.
@@ -49,7 +67,7 @@ func leaseFlags(fs *flag.FlagSet) func(*web.HostConfig) {
 	return func(c *web.HostConfig) {
 		c.TakeLease = *take
 		if *id != "" {
-			c.HostID = *id
+			c.HostID, c.HostIDFile = *id, ""
 		}
 	}
 }
@@ -94,9 +112,9 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("unexpected argument %q\n%s", fs.Arg(0), hostUsage)
 	}
 	if args[0] == "init" {
-		var c web.HostConfig
+		c := web.HostConfig{Data: *data}
 		lease(&c)
-		id, err := host.InitAs(*data, c.HostID)
+		id, err := host.InitAs(c)
 		if err != nil {
 			return fmt.Errorf("init: %w", err)
 		}

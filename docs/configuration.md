@@ -206,7 +206,7 @@ an ordinary payment, and never leaves the node.
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `host.data` | with any `host` key | | the directory that holds the wallet and the host's state. Mode `0700`: it holds a private key. Back it up. One process holds it at a time: a command run while a node that uses the wallet is serving is refused, so stop the node to fund it |
-| `host.host_id` | no | what the system reports | this host's identity for the data directory's lease ([below](#one-host-at-a-time)), in place of the machine identifier and host name: for a host with no lasting identity of its own, above all a container. Keep it the same across restarts (the deployment's name for the instance) and different between instances. `-host-id` overrides it. Hashed before it is written. `publisher.host_id` is the same for the publisher's directory |
+| `host.host_id` | no | what the system reports | this host's identity for the data directory's lease ([below](#one-host-at-a-time)), in place of the machine identifier and host name: for a host with no lasting identity of its own, above all a container. Keep it the same across restarts (the deployment's name for the instance) and different between instances. `-host-id` overrides it. A `host_id` read from a file inside the data directory is refused ([below](#one-host-at-a-time)); bweb reads no environment variable for it. Hashed before it is written. `publisher.host_id` is the same for the publisher's directory |
 | `host.network` | with `host.data` | | `main`, `test` or `regtest` |
 | `host.chain` | on regtest | `woc:<network>` | the chain view: `woc:main`, `woc:test` or `asset:URL` (a node's asset API) |
 | `host.settle` | on regtest | the network's public arcade | where transactions are broadcast: `arcade:URL`, `arc:URL` or `rpc:URL` |
@@ -248,8 +248,10 @@ So the first process that takes the directory also writes the file `lease`,
 naming this host, and the lease stays when the process ends. A process on
 another host is refused with the name of the host that holds the lease.
 
-Serving (with a `host` block), `init`, `address`, `fund`, `site` and `race`
-take `-take-lease` and `-host-id ID`. To move a data directory to another
+Serving, `init`, `address`, `fund`, `site` and `race` take `-take-lease`
+and `-host-id ID`. Serving takes them only with `host.url`, the one case in
+which it opens a data directory; without it they are refused (exit 2), since
+there is no lease for them to act on. To move a data directory to another
 host:
 
 1. Stop every bweb process that uses it on the old host (the serving node
@@ -266,10 +268,11 @@ with `-take-lease` when an existing directory first gets one. A lease taken
 under a `host_id` is that identity's alone.
 
 Keep `host_id` in a configuration file outside the data directory (for
-example `/etc/bweb/bweb.json`), or pass `-host-id`. Nothing stops `-config`
-naming a file inside the directory, but a `host_id` that moves with the
-directory moves to the next host too, and makes the two hosts one to the
-lease.
+example `/etc/bweb/bweb.json`), or pass `-host-id`; bweb reads no
+environment variable for it. A `host_id` in a file inside the directory
+would move with it to the next host and make the two hosts one to the
+lease, so a command that would use it is refused (exit 2), naming the key
+and `-host-id`. `-host-id` given over it is accepted.
 
 The lease is a record, not an arbiter: two hosts that start on a directory
 with no lease in the same moment can both succeed, and on a tree that is

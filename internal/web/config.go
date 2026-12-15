@@ -78,6 +78,9 @@ type HostConfig struct {
 	// TakeLease moves the data directory's lease to this host: set from
 	// the -take-lease flag only, never from the file.
 	TakeLease bool `json:"-"`
+	// HostIDFile is the configuration file HostID was read from: empty
+	// when there is none, or when -host-id set it.
+	HostIDFile string `json:"-"`
 	// Network is main, test or regtest.
 	Network string `json:"network,omitempty"`
 	// Chain is the chain view (woc:main, woc:test, asset:URL); empty is
@@ -383,6 +386,11 @@ func LoadConfig(path string) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, h := range []*HostConfig{&c.Host, &c.Publisher.HostConfig} {
+		if h.HostID != "" {
+			h.HostIDFile = path
+		}
 	}
 	if c.Store.SecretFile != "" {
 		b, err := os.ReadFile(c.Store.SecretFile)

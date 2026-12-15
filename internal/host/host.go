@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/chaincfg"
@@ -42,11 +43,12 @@ func WalletDir(data string) string { return filepath.Join(data, "wallet") }
 
 // Init creates a host's wallet under data and returns its identity key. It
 // refuses a directory that holds one.
-func Init(data string) (string, error) { return InitAs(data, "") }
+func Init(data string) (string, error) { return InitAs(web.HostConfig{Data: data}) }
 
-// InitAs is Init with the lease's host id (empty uses what the system
-// reports).
-func InitAs(data, hostID string) (string, error) {
+// InitAs is Init under the lease settings of c (HostID, TakeLease), with
+// the wallet created under c.Data.
+func InitAs(c web.HostConfig) (string, error) {
+	data := c.Data
 	if data == "" {
 		return "", errors.New("a data directory is required")
 	}
@@ -57,7 +59,7 @@ func InitAs(data, hostID string) (string, error) {
 	if err := os.Chmod(data, 0o700); err != nil {
 		return "", err
 	}
-	unlock, err := lock(web.HostConfig{Data: data, HostID: hostID})
+	unlock, err := lock(c)
 	if err != nil {
 		return "", err
 	}
@@ -79,11 +81,41 @@ var ErrInUse = errors.New("the host's data directory is in use by another bweb p
 // this host; the lease (bcommon homelock) names the host that uses the
 // directory and refuses another until -take-lease.
 func lock(c web.HostConfig) (unlock func(), err error) {
+	if c.HostIDFile != "" && inside(c.HostIDFile, c.Data) {
+		return nil, &IDInDataError{File: c.HostIDFile, Data: c.Data}
+	}
 	unlock, err = homelock.Lock(context.Background(), c.Data, homelock.Options{TakeLease: c.TakeLease, Override: "-take-lease", HostID: c.HostID})
 	if errors.Is(err, homelock.ErrInUse) {
 		return nil, ErrInUse
 	}
 	return unlock, err
+}
+
+// IDInDataError is a host_id read from a configuration file inside the
+// data directory it is the identity for. Such a file moves with the
+// directory, so the next host would take the lease as the same host.
+type IDInDataError struct{ File, Data string }
+
+func (e *IDInDataError) Error() string {
+	return fmt.Sprintf("host_id is read from %s, which is inside the data directory %s: it would move with the directory, and the next host would hold the lease as this one. Keep the host_id key in a configuration file outside the data directory, or pass -host-id (bweb reads no environment variable for it)", e.File, e.Data)
+}
+
+// ExitCode is 2: a configuration error.
+func (e *IDInDataError) ExitCode() int { return 2 }
+
+// inside reports whether file lies under dir, symbolic links resolved.
+func inside(file, dir string) bool {
+	resolve := func(p string) string {
+		if a, err := filepath.Abs(p); err == nil {
+			p = a
+		}
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		return p
+	}
+	rel, err := filepath.Rel(resolve(dir), resolve(file))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // Host is an opened host: its wallet and its view of the chain. It holds
