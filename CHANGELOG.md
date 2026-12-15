@@ -5,6 +5,17 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Changed
+
+- The addresses a challenge does not dial are now the one rule the rest
+  of the stack uses (bcommon `resolve.IsPublic`), in place of a list kept
+  here. Everything refused before is still refused. Also refused now:
+  0.0.0.0/8, 240.0.0.0/4, the documentation ranges (192.0.2.0/24,
+  198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32), 192.88.99.0/24,
+  64:ff9b:1::/48, 6to4 (2002::/16), Teredo (2001::/32) and fec0::/10.
+  `publisher.challenge_private` and `check.private` allow them as before.
+- borg 0.12.2 and bstore 0.47.1. The quick start runs bstore 0.47.1.
+
 ## 0.16.1 - 2026-12-09
 
 ### Fixed

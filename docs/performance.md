@@ -1,6 +1,6 @@
 # Performance
 
-Measured in a lab, 2026-11-23, with the USE method: the
+Measured in a lab with the USE method: the
 utilization, saturation and errors of every resource on the path sampled each
 second during each run.
 
@@ -23,11 +23,7 @@ second during each run.
 | 1 MiB | 32 | 385 reads/s, 398 MB/s | 80 ms | 152 ms | 124 of 7,726 | CPU: 89% mean, memory bandwidth 76% | bstore 0.31 |
 | 16 MiB | 8 | 73 reads/s, 1,230 MB/s | 103 ms | 190 ms | 0 of 1,470 | the 10G link, full | bstore 0.31 |
 
-On bstore 0.31 the page arm ran at 3,305 reads/s and 1,924 reads/s over 40 s,
-with 33 and 306 errors. The errors were the web node running out of local
-ports for its header lookups, reported as failed proofs. bstore 0.32 (with
-bcommon 0.38) reuses those connections and roots: the rate rose by 2.6 times
-and the errors went to none. The 1 MiB arm has not been rerun on 0.32.
+The 1 MiB and 16 MiB arms have not been rerun on bstore 0.32.
 
 ## Publish to serve
 
