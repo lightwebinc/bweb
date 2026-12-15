@@ -266,6 +266,12 @@ set `host_id` to a value that stays the same for the instance, and run once
 with `-take-lease` when an existing directory first gets one. A lease taken
 under a `host_id` is that identity's alone.
 
+Keep `host_id` in a configuration file outside the data directory (for
+example `/etc/bweb/bweb.json`), or pass `-host-id`. Nothing stops `-config`
+naming a file inside the directory, but a `host_id` that moves with the
+directory moves to the next host too, and makes the two hosts one to the
+lease.
+
 The lease is a record, not an arbiter: two hosts that start on a directory
 with no lease in the same moment can both succeed, and on a tree that is
 copied rather than shared a host sees the other's lease only once it has
