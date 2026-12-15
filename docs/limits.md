@@ -110,7 +110,7 @@ A host refuses a submission with a fixed label. The labels are listed in
 | A site's chain output | at least 1,000 satoshis. It pays for the first token | fixed | `chainOutputSats` |
 | Room a coin must hold beyond what it pays for | twice the fee, at least 1,000 satoshis. A new site on the defaults needs one coin of 2,001 satoshis or more | fixed | `internal/host/ops.go` (`feeRoom`) |
 | Small coins | never merged. A coin too small for the room is passed over and stays in the wallet | fixed | `internal/host/ops.go` |
-| Processes on one data directory | one at a time. A second command is refused until the first ends | fixed | `internal/host/host.go` (`lock`) |
+| Processes on one data directory | one at a time, on one host. A second command is refused until the first ends; a command on another host is refused until `-take-lease` | fixed | `internal/host/host.go` (`lock`, bcommon `homelock`) |
 | `publisher.data` and `host.data` | must be different directories | fixed | `internal/web/config.go` |
 | Engines named (`publisher.engines`) | at least one | set | `internal/web/config.go` |
 

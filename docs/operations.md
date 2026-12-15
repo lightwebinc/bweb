@@ -118,6 +118,11 @@ The image is distroless and runs as `nonroot` (uid 65532). Its entry point
 reads `/etc/bweb/bweb.json`. With the file modes above (`0640`, group `bweb`)
 it reads them only as a member of group `bweb`, hence `--user`.
 
+A node with a `host` block holds its data directory's lease, which names the
+host. A container is made again with a new host name, so set `host.host_id`
+to a value that stays the same for this instance
+([configuration.md](configuration.md#one-host-at-a-time)).
+
 ### The checker
 
 A node whose DNS renderer (bdns) hands out addresses for a site runs
@@ -276,6 +281,7 @@ restart it; reads in flight get 20 seconds to finish. Read the [changelog](../CH
 
 | Symptom | Likely cause | Check |
 | --- | --- | --- |
+| The node does not start: `homelock: the home ... is leased to the host ...` | the data directory is used from another host, or a container was made again without `host.host_id` | if nothing there uses it any more, run one command with `-take-lease` ([configuration.md](configuration.md#one-host-at-a-time)) |
 | Every request `404` | the `Host` is not in any site's `hosts`, or the site is not `public` | `curl -H 'Host: <name>' ...`; the start line's site count |
 | `503` with `Retry-After: 1` under load | the gateway's `limits.reads`, its `limits.requests_per_sec` (beside `bweb` only), or `bweb`'s `max_reads` | the gateway's log names the bound in its `SlowDown` answer; `bweb`'s log line carries it too |
 | `503` with `Retry-After: 5` | the gateway refused the object, is down, or refused `bweb`'s request (a wrong access key or secret answers `403`, which ends here too) | `bweb`'s log names the store's status; the gateway's log for the key |

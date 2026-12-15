@@ -3,6 +3,19 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Added
+
+- A data directory is used from one host at a time. Besides the lock,
+  which excludes other processes on the same host, the first process that
+  takes a directory writes a lease naming its host, and a process on
+  another host is refused until a command there runs once with
+  `-take-lease`. A container sets `host_id` in the `host` or `publisher`
+  block (or `-host-id`), a value that stays the same across restarts.
+  Serving, `init`, `address`, `fund` and `site` take both flags; `race`
+  reads `host_id` from the file.
+
 ## 0.17.0 - 2026-12-15
 
 ### Changed

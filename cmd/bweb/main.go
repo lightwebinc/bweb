@@ -50,6 +50,7 @@ func serve() int {
 	flag.Usage = func() { println(hostUsage) }
 	cfgPath := flag.String("config", "bweb.json", "the configuration file")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	lease := leaseFlags(flag.CommandLine)
 	flag.Parse()
 	if *showVersion {
 		println("bweb " + version)
@@ -149,6 +150,7 @@ func serve() int {
 	if cfg.Host.URL != "" {
 		// The wallet is held for the life of the process: a command that
 		// would open it beside the server is refused.
+		lease(&cfg.Host)
 		h, err := host.Open(cfg.Host)
 		if err != nil {
 			fatal("bweb: host: %v", err)

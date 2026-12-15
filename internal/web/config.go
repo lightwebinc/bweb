@@ -71,6 +71,13 @@ type HostConfig struct {
 	// Data is the directory that holds the wallet (bweb init) and the
 	// host's state. Mode 0700; it holds a private key.
 	Data string `json:"data,omitempty"`
+	// HostID is this host's identity for the data directory's lease, for a
+	// host with no lasting identity of its own (a container): a value that
+	// stays the same across restarts. Empty uses what the system reports.
+	HostID string `json:"host_id,omitempty"`
+	// TakeLease moves the data directory's lease to this host: set from
+	// the -take-lease flag only, never from the file.
+	TakeLease bool `json:"-"`
 	// Network is main, test or regtest.
 	Network string `json:"network,omitempty"`
 	// Chain is the chain view (woc:main, woc:test, asset:URL); empty is
@@ -143,7 +150,7 @@ func (h HostConfig) Spec() chaincfg.Spec {
 
 func (h *HostConfig) check() error {
 	if h.Data == "" {
-		if h.Network != "" || h.Chain != "" || h.Settle != "" || h.Headers != "" || h.ArcadeKey != "" || h.RPCUser != "" || h.RPCPassFile != "" || h.Fee != nil {
+		if h.Network != "" || h.Chain != "" || h.Settle != "" || h.Headers != "" || h.ArcadeKey != "" || h.RPCUser != "" || h.RPCPassFile != "" || h.Fee != nil || h.HostID != "" {
 			return errors.New("host: data is required with any other host setting")
 		}
 		return nil

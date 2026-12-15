@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lightwebinc/bcommon/homelock"
+
 	"github.com/lightwebinc/bweb/internal/host"
 	"github.com/lightwebinc/bweb/internal/web"
 )
@@ -105,7 +107,7 @@ func TestHostCommands(t *testing.T) {
 		t.Fatalf("no host block: %v", err)
 	}
 	// Host settings without a data directory are refused at load.
-	for _, h := range []string{`"network":"main"`, `"arcade_key":"k"`, `"fee":{}`, `"rpc_user":"u"`} {
+	for _, h := range []string{`"network":"main"`, `"arcade_key":"k"`, `"fee":{}`, `"rpc_user":"u"`, `"host_id":"x"`} {
 		write(`,"host":{` + h + `}`)
 		if _, err := run(t, "address", "-config", cfg); err == nil {
 			t.Fatalf("host {%s} without data was not refused", h)
@@ -222,4 +224,61 @@ func TestCheckCommand(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestHomeLease: a data directory leased to another host is refused,
+// naming that host and -take-lease; -take-lease moves the lease here; a
+// lease taken under -host-id (or host_id) is that identity's alone.
+func TestHomeLease(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	if _, err := run(t, "init", "-data", data); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "bweb.json")
+	write := func(hostID string) {
+		body := `{"listen":":8480","store":{"endpoint":"http://127.0.0.1:9000","access_key":"k","secret":"s"},"host":{"data":"` + data + `","network":"main"` + hostID + `}}`
+		if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(``)
+	other := `{"v":1,"host":"other.example","since":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(data, homelock.LeaseFile), []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(args ...string) {
+		t.Helper()
+		_, err := run(t, args...)
+		if !errors.Is(err, homelock.ErrLeased) || !strings.Contains(err.Error(), "-take-lease") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	refused("address", "-config", cfg)
+	if _, err := run(t, "address", "-config", cfg); !strings.Contains(err.Error(), `"other.example"`) {
+		t.Fatalf("the refusal does not name the holder: %v", err)
+	}
+	if _, err := run(t, "address", "-config", cfg, "-take-lease"); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := homelock.ReadLease(data); err != nil || l.Host == "other.example" {
+		t.Fatalf("lease after -take-lease: %+v %v", l, err)
+	}
+	if _, err := run(t, "address", "-config", cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := run(t, "address", "-config", cfg, "-take-lease", "-host-id", "instance-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "address", "-config", cfg, "-host-id", "instance-a"); err != nil {
+		t.Fatal(err)
+	}
+	refused("address", "-config", cfg)
+	refused("address", "-config", cfg, "-host-id", "instance-b")
+	write(`,"host_id":"instance-a"`)
+	if _, err := run(t, "address", "-config", cfg); err != nil {
+		t.Fatalf("host_id from the file: %v", err)
+	}
+	refused("address", "-config", cfg, "-host-id", "instance-b")
 }
