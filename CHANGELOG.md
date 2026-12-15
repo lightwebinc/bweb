@@ -3,6 +3,17 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Fixed
+
+- A command refused an existing data directory (another process holds
+  it, or another host's lease) no longer changes the directory's mode
+  (`init`) or creates `wallet/` in it (a publisher with `identity_file`):
+  both now happen only once the lock is held. A refused command can still
+  create the data directory itself and its `lock` file, which the lock
+  needs.
+
 ## 0.18.0 - 2026-12-15
 
 ### Upgrading
@@ -13,15 +24,6 @@ until 1.0, a minor release may change the configuration.
   such units before upgrading. A data directory used from a container
   needs `host_id` (a value that stays the same across restarts) before the
   upgrade, then one command with `-take-lease`.
-
-### Fixed
-
-- A command refused an existing data directory (another process holds
-  it, or another host's lease) no longer changes the directory's mode
-  (`init`) or creates `wallet/` in it (a publisher with `identity_file`):
-  both now happen only once the lock is held. A refused command can still
-  create the data directory itself and its `lock` file, which the lock
-  needs.
 
 ### Added
 
