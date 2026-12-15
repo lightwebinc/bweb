@@ -3,7 +3,16 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.18.0 - 2026-12-15
+
+### Upgrading
+
+- A serving unit that passes `-take-lease` or `-host-id` with no
+  `host.url` now exits 2 on every start, and a unit with
+  `Restart=on-failure` loops until it is edited: remove those flags from
+  such units before upgrading. A data directory used from a container
+  needs `host_id` (a value that stays the same across restarts) before the
+  upgrade, then one command with `-take-lease`.
 
 ### Added
 
