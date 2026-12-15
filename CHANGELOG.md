@@ -3,7 +3,7 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.17.0 - 2026-12-15
 
 ### Changed
 
@@ -14,7 +14,16 @@ until 1.0, a minor release may change the configuration.
   198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32), 192.88.99.0/24,
   64:ff9b:1::/48, 6to4 (2002::/16), Teredo (2001::/32) and fec0::/10.
   `publisher.challenge_private` and `check.private` allow them as before.
-- borg 0.12.2 and bstore 0.47.1. The quick start runs bstore 0.47.1.
+- bcommon 0.51.0 (was 0.50.0). That rule also refuses the IPv6 discard
+  prefix (100::/64), the dummy prefix (100:0:0:1::/64), IPv4-compatible
+  (::/96) and IPv4-translated (::ffff:0:0:0/96) addresses, benchmarking
+  (2001:2::/48), ORCHID (2001:10::/28), the second documentation prefix
+  (3fff::/20) and segment routing SIDs (5f00::/16).
+- borg 0.12.2 and bstore 0.47.2. The quick start runs bstore 0.47.2.
+
+## 0.16.2 - 2026-12-14
+
+Go 1.27.5; no other change.
 
 ## 0.16.1 - 2026-12-09
 
