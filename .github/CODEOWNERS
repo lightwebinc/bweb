@@ -1,2 +1,9 @@
+# Code that moves money (builds or signs a spend, or decides who is paid)
+# is reviewed by the second owner; the last matching line decides.
 # Every change is reviewed by the maintainer.
 * @jefflightweb
+
+/internal/host/race.go @lightweb-inc
+/internal/host/remit.go @lightweb-inc
+/internal/host/payout.go @lightweb-inc
+/internal/host/ops.go @lightweb-inc
