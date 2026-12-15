@@ -127,6 +127,11 @@ another runs is refused:
 the host's data directory is in use by another bweb process (a serving node, or another command); stop it first
 ```
 
+It is used from one host at a time too: a command on another host is
+refused with the host that holds the directory's lease. To move it, stop
+using it there, bring the files across and run one command here with
+`-take-lease` ([configuration.md](configuration.md#one-host-at-a-time)).
+
 The identity is a secp256k1 key. Whoever holds the identity file controls
 the site, and whoever holds `publisher.data` controls its coin: keep both
 at mode `0700` and back both up.
@@ -542,6 +547,7 @@ ask in their terms.
 | `settlement ... was refused and is dropped; run the race again` | the network refused the settlement for good and the bounty is unspent; its fee coin is back in the wallet | run the race again |
 | `reclaim ... was refused and is dropped` | the same, for a reclaim | run `bweb race reclaim` again |
 | `listen is required` | the file has no `listen` | add one (section 3) |
+| `homelock: the home ... is leased to the host ...` | the data directory is used from another host | if nothing there uses it any more, run one command with `-take-lease` (section 3) |
 
 ### A host refuses a record
 

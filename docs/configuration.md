@@ -206,6 +206,7 @@ an ordinary payment, and never leaves the node.
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `host.data` | with any `host` key | | the directory that holds the wallet and the host's state. Mode `0700`: it holds a private key. Back it up. One process holds it at a time: a command run while a node that uses the wallet is serving is refused, so stop the node to fund it |
+| `host.host_id` | no | what the system reports | this host's identity for the data directory's lease ([below](#one-host-at-a-time)), in place of the machine identifier and host name: for a host with no lasting identity of its own, above all a container. Keep it the same across restarts (the deployment's name for the instance) and different between instances. `-host-id` overrides it. A `host_id` read from a file inside the data directory is refused ([below](#one-host-at-a-time)); bweb reads no environment variable for it. Hashed before it is written. `publisher.host_id` is the same for the publisher's directory |
 | `host.network` | with `host.data` | | `main`, `test` or `regtest` |
 | `host.chain` | on regtest | `woc:<network>` | the chain view: `woc:main`, `woc:test` or `asset:URL` (a node's asset API) |
 | `host.settle` | on regtest | the network's public arcade | where transactions are broadcast: `arcade:URL`, `arc:URL` or `rpc:URL` |
@@ -236,6 +237,48 @@ bweb help | bweb version
 | `fund -blocks N` | mines `N` blocks to the fund address: only on a regtest chain you run |
 
 Serving does not use the wallet: a node with no `host` block serves as before.
+
+### One host at a time
+
+A data directory holds coin and the record of what it spent, so it is used
+from one host at a time; two hosts would each spend what the other already
+spent. The file `lock` in it excludes other bweb processes on the same host
+only: it does not reach across hosts on a shared or synchronized file tree.
+So the first process that takes the directory also writes the file `lease`,
+naming this host, and the lease stays when the process ends. A process on
+another host is refused with the name of the host that holds the lease.
+
+Serving, `init`, `address`, `fund`, `site` and `race` take `-take-lease`
+and `-host-id ID`. Serving takes them only with `host.url`, the one case in
+which it opens a data directory; without it they are refused (exit 2), since
+there is no lease for them to act on. To move a data directory to another
+host:
+
+1. Stop every bweb process that uses it on the old host (the serving node
+   too).
+2. Bring the files across (wait for the synchronized folder, or copy the
+   whole directory).
+3. Run one command on the new host with `-take-lease`, for example
+   `bweb address -config /etc/bweb/bweb.json -take-lease` (add `-publisher`
+   for the publisher's directory). Later commands need no flag.
+
+A container is made again with a new host name and no machine identity:
+set `host_id` to a value that stays the same for the instance, and run once
+with `-take-lease` when an existing directory first gets one. A lease taken
+under a `host_id` is that identity's alone.
+
+Keep `host_id` in a configuration file outside the data directory (for
+example `/etc/bweb/bweb.json`), or pass `-host-id`; bweb reads no
+environment variable for it. A `host_id` in a file inside the directory
+would move with it to the next host and make the two hosts one to the
+lease, so a command that would use it is refused (exit 2), naming the key
+and `-host-id`. `-host-id` given over it is accepted.
+
+The lease is a record, not an arbiter: two hosts that start on a directory
+with no lease in the same moment can both succeed, and on a tree that is
+copied rather than shared a host sees the other's lease only once it has
+been copied. The rules are bcommon's
+[`homelock`](https://github.com/lightwebinc/bcommon/blob/main/docs/configuration.md#home-lock-homelock).
 
 ### Advertising
 

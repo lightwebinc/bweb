@@ -66,6 +66,7 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 	retry := fs.Bool("retry", false, "challenge again the servers that failed")
 	outcomes := fs.Bool("outcomes", true, "publish each challenge's outcome record")
 	every := fs.Duration("every", 0, "audit: again at about this interval until the term ends")
+	lease := leaseFlags(fs)
 	if err := fs.Parse(args[2:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, raceUsage)
 	}
@@ -84,6 +85,7 @@ func raceCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	lease(&cfg.Publisher.HostConfig)
 	if cmd == "audit" {
 		return auditCmd(ctx, cfg, *race, *site, *every, *outcomes, out)
 	}

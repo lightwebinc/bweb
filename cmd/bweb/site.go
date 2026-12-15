@@ -59,6 +59,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	public := fs.Bool("public", true, "whether the site is served")
 	headers := fs.String("headers", "", "a JSON file of header rules")
 	dry := fs.Bool("dry-run", false, "anchor: plan and report, mint nothing")
+	lease := leaseFlags(fs)
 	if err := fs.Parse(args[2:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, siteUsage)
 	}
@@ -80,6 +81,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	if cfg.Publisher.Data == "" {
 		return errors.New("the configuration has no publisher block (publisher.data)")
 	}
+	lease(&cfg.Publisher.HostConfig)
 	h, err := host.OpenPublisher(cfg.Publisher)
 	if err != nil {
 		return err

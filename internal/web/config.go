@@ -71,6 +71,16 @@ type HostConfig struct {
 	// Data is the directory that holds the wallet (bweb init) and the
 	// host's state. Mode 0700; it holds a private key.
 	Data string `json:"data,omitempty"`
+	// HostID is this host's identity for the data directory's lease, for a
+	// host with no lasting identity of its own (a container): a value that
+	// stays the same across restarts. Empty uses what the system reports.
+	HostID string `json:"host_id,omitempty"`
+	// TakeLease moves the data directory's lease to this host: set from
+	// the -take-lease flag only, never from the file.
+	TakeLease bool `json:"-"`
+	// HostIDFile is the configuration file HostID was read from: empty
+	// when there is none, or when -host-id set it.
+	HostIDFile string `json:"-"`
 	// Network is main, test or regtest.
 	Network string `json:"network,omitempty"`
 	// Chain is the chain view (woc:main, woc:test, asset:URL); empty is
@@ -143,7 +153,7 @@ func (h HostConfig) Spec() chaincfg.Spec {
 
 func (h *HostConfig) check() error {
 	if h.Data == "" {
-		if h.Network != "" || h.Chain != "" || h.Settle != "" || h.Headers != "" || h.ArcadeKey != "" || h.RPCUser != "" || h.RPCPassFile != "" || h.Fee != nil {
+		if h.Network != "" || h.Chain != "" || h.Settle != "" || h.Headers != "" || h.ArcadeKey != "" || h.RPCUser != "" || h.RPCPassFile != "" || h.Fee != nil || h.HostID != "" {
 			return errors.New("host: data is required with any other host setting")
 		}
 		return nil
@@ -376,6 +386,11 @@ func LoadConfig(path string) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, h := range []*HostConfig{&c.Host, &c.Publisher.HostConfig} {
+		if h.HostID != "" {
+			h.HostIDFile = path
+		}
 	}
 	if c.Store.SecretFile != "" {
 		b, err := os.ReadFile(c.Store.SecretFile)

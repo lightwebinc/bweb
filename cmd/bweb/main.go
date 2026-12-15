@@ -50,6 +50,7 @@ func serve() int {
 	flag.Usage = func() { println(hostUsage) }
 	cfgPath := flag.String("config", "bweb.json", "the configuration file")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	lease := leaseFlags(flag.CommandLine)
 	flag.Parse()
 	if *showVersion {
 		println("bweb " + version)
@@ -58,6 +59,10 @@ func serve() int {
 	cfg, err := web.LoadConfig(*cfgPath)
 	if err != nil {
 		log.Fatalf("bweb: %v", err)
+	}
+	if err := checkServeLease(cfg, leaseFlagsSet(flag.CommandLine)); err != nil {
+		log.Printf("bweb: %v", err)
+		return 2
 	}
 	if cfg.Listen == "" {
 		log.Fatalf("bweb: %s has no listen: it is a checker's configuration (bweb check -config %s)", *cfgPath, *cfgPath)
@@ -149,7 +154,13 @@ func serve() int {
 	if cfg.Host.URL != "" {
 		// The wallet is held for the life of the process: a command that
 		// would open it beside the server is refused.
+		lease(&cfg.Host)
 		h, err := host.Open(cfg.Host)
+		var ec interface{ ExitCode() int }
+		if errors.As(err, &ec) {
+			log.Printf("bweb: host: %v", err)
+			return ec.ExitCode() // the deferred calls close the store
+		}
 		if err != nil {
 			fatal("bweb: host: %v", err)
 		}

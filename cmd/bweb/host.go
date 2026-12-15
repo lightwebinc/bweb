@@ -28,7 +28,49 @@ bweb abuse ...                    reports and the operator's desk (bweb abuse he
 bweb whois [-engine URL] [-json] URL
                                   what is known of a URL a node serves: the site, the object's
                                   hash and root, and with an engine the site's owner, bucket,
-                                  races and servers, and the deny entries that refuse it`
+                                  races and servers, and the deny entries that refuse it
+
+` + leaseUsage
+
+// leaseUsage is the help for the lease flags, which every command that
+// opens a data directory takes.
+const leaseUsage = `lease flags, on serving and on init, address, fund, site and race:
+  -host-id ID     this host's identity for the data directory's lease, for a host
+                  with no lasting identity of its own (a container); keep it the
+                  same across restarts (key host_id in the host or publisher block,
+                  in a file outside the data directory; there is no environment variable)
+  -take-lease     move the data directory's lease to this host: once, after
+                  nothing on the host that holds it uses the directory`
+
+// leaseFlagsSet reports whether -take-lease or -host-id was given on fs.
+func leaseFlagsSet(fs *flag.FlagSet) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "take-lease" || f.Name == "host-id" })
+	return set
+}
+
+// checkServeLease refuses the lease flags on a node that opens no data
+// directory (no host.url): there is no lease for them to act on, and an
+// operator who passed them meant something that would not happen.
+func checkServeLease(c *web.Config, set bool) error {
+	if set && c.Host.URL == "" {
+		return errors.New("-take-lease and -host-id act on the data directory a node advertises from (host.url); this configuration opens none. Use them with bweb address, fund, site or race")
+	}
+	return nil
+}
+
+// leaseFlags adds -take-lease and -host-id to fs. The returned function
+// applies them to a block of the configuration: -host-id over its host_id.
+func leaseFlags(fs *flag.FlagSet) func(*web.HostConfig) {
+	take := fs.Bool("take-lease", false, "move the data directory's lease to this host")
+	id := fs.String("host-id", "", "this host's identity for the data directory's lease")
+	return func(c *web.HostConfig) {
+		c.TakeLease = *take
+		if *id != "" {
+			c.HostID, c.HostIDFile = *id, ""
+		}
+	}
+}
 
 // hostCommands are the commands other than serving.
 var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "race": true, "check": true, "abuse": true, "whois": true, "help": true, "version": true}
@@ -62,6 +104,7 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	blocks := fs.Int("blocks", 0, "blocks to mine to the fund address (regtest)")
 	refuse := fs.Bool("refuse-unmined", false, "refuse a BEEF payment that has not mined")
 	publisher := fs.Bool("publisher", false, "the publisher's wallet (the publisher block), not the host's")
+	lease := leaseFlags(fs)
 	if err := fs.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, hostUsage)
 	}
@@ -69,7 +112,9 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("unexpected argument %q\n%s", fs.Arg(0), hostUsage)
 	}
 	if args[0] == "init" {
-		id, err := host.Init(*data)
+		c := web.HostConfig{Data: *data}
+		lease(&c)
+		id, err := host.InitAs(c)
 		if err != nil {
 			return fmt.Errorf("init: %w", err)
 		}
@@ -83,6 +128,8 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	lease(&cfg.Host)
+	lease(&cfg.Publisher.HostConfig)
 	var h *host.Host
 	if *publisher {
 		if cfg.Publisher.Data == "" {

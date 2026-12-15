@@ -11,10 +11,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
+	"strings"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/chaincfg"
+	"github.com/lightwebinc/bcommon/homelock"
 
 	"github.com/lightwebinc/bweb/internal/web"
 	"github.com/lightwebinc/bweb/siterec"
@@ -42,7 +43,12 @@ func WalletDir(data string) string { return filepath.Join(data, "wallet") }
 
 // Init creates a host's wallet under data and returns its identity key. It
 // refuses a directory that holds one.
-func Init(data string) (string, error) {
+func Init(data string) (string, error) { return InitAs(web.HostConfig{Data: data}) }
+
+// InitAs is Init under the lease settings of c (HostID, TakeLease), with
+// the wallet created under c.Data.
+func InitAs(c web.HostConfig) (string, error) {
+	data := c.Data
 	if data == "" {
 		return "", errors.New("a data directory is required")
 	}
@@ -53,7 +59,7 @@ func Init(data string) (string, error) {
 	if err := os.Chmod(data, 0o700); err != nil {
 		return "", err
 	}
-	unlock, err := lock(data)
+	unlock, err := lock(c)
 	if err != nil {
 		return "", err
 	}
@@ -68,22 +74,48 @@ func Init(data string) (string, error) {
 // ErrInUse is a data directory another bweb process holds open.
 var ErrInUse = errors.New("the host's data directory is in use by another bweb process (a serving node, or another command); stop it first")
 
-// lock takes the data directory for this process. The wallet's coin is one
-// file written whole, so two processes that each hold it in memory would
-// overwrite each other's coins: one process at a time opens it.
-func lock(data string) (unlock func(), err error) {
-	f, err := os.OpenFile(filepath.Join(data, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
+// lock takes the data directory for this process, before the wallet is
+// read. The wallet's coin is one file written whole, so two processes that
+// each hold it in memory would overwrite each other's coins: one process at
+// a time opens it, on one host. The flock excludes the other processes on
+// this host; the lease (bcommon homelock) names the host that uses the
+// directory and refuses another until -take-lease.
+func lock(c web.HostConfig) (unlock func(), err error) {
+	if c.HostIDFile != "" && inside(c.HostIDFile, c.Data) {
+		return nil, &IDInDataError{File: c.HostIDFile, Data: c.Data}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a file descriptor
-		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrInUse
+	unlock, err = homelock.Lock(context.Background(), c.Data, homelock.Options{TakeLease: c.TakeLease, Override: "-take-lease", HostID: c.HostID})
+	if errors.Is(err, homelock.ErrInUse) {
+		return nil, ErrInUse
+	}
+	return unlock, err
+}
+
+// IDInDataError is a host_id read from a configuration file inside the
+// data directory it is the identity for. Such a file moves with the
+// directory, so the next host would take the lease as the same host.
+type IDInDataError struct{ File, Data string }
+
+func (e *IDInDataError) Error() string {
+	return fmt.Sprintf("host_id is read from %s, which is inside the data directory %s: it would move with the directory, and the next host would hold the lease as this one. Keep the host_id key in a configuration file outside the data directory, or pass -host-id (bweb reads no environment variable for it)", e.File, e.Data)
+}
+
+// ExitCode is 2: a configuration error.
+func (e *IDInDataError) ExitCode() int { return 2 }
+
+// inside reports whether file lies under dir, symbolic links resolved.
+func inside(file, dir string) bool {
+	resolve := func(p string) string {
+		if a, err := filepath.Abs(p); err == nil {
+			p = a
 		}
-		return nil, err
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		return p
 	}
-	return func() { _ = f.Close() }, nil
+	rel, err := filepath.Rel(resolve(dir), resolve(file))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // Host is an opened host: its wallet and its view of the chain. It holds
@@ -121,7 +153,7 @@ func open(c web.HostConfig, identityFile string) (*Host, error) {
 	} else if _, err := os.Stat(WalletDir(c.Data)); err != nil {
 		return nil, fmt.Errorf("wallet (run bweb init first): %w", err)
 	}
-	unlock, err := lock(c.Data)
+	unlock, err := lock(c)
 	if err != nil {
 		return nil, err
 	}
