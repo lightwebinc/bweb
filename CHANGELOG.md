@@ -14,6 +14,13 @@ until 1.0, a minor release may change the configuration.
   needs `host_id` (a value that stays the same across restarts) before the
   upgrade, then one command with `-take-lease`.
 
+### Fixed
+
+- A command refused the data directory (another process, or another
+  host's lease) changes nothing in it: `init` sets the directory's mode,
+  and a publisher with `identity_file` makes the wallet's directory, only
+  once the lock is held.
+
 ### Added
 
 - A data directory is used from one host at a time. Besides the lock,
