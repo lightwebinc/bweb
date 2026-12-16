@@ -3,6 +3,12 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.18.2 - 2026-12-16
+
+### Changed
+
+- Pins borg v0.13.0, bstore v0.48.1, the versions overlay-engine carries; 0.18.1 was tagged without them and is not released.
+
 ## 0.18.1 - 2026-12-16
 
 ### Fixed
