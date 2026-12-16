@@ -3,6 +3,12 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.18.3 - 2026-12-16
+
+### Fixed
+
+- Reads of an object no host advertises no longer ask every overlay host on every read: bstore v0.48.2 keeps the empty answer for 5 s (1 s after a host failure), shares one lookup per object, and reuses connections to the hosts. On the lab the 1 KiB read smoke fell from about 110k to 37k a second once an object's holds lapsed.
+
 ## 0.18.2 - 2026-12-16
 
 ### Changed
