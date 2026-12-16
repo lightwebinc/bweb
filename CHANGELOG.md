@@ -7,6 +7,12 @@ until 1.0, a minor release may change the configuration.
 
 ### Fixed
 
+- The arm64 image carried amd64 binaries. The builder stage set
+  defaults on `TARGETOS` and `TARGETARCH`, which replace the platform
+  BuildKit passes, so every platform was built for amd64. The arguments
+  are now declared without a value, and the build fails if a binary's
+  architecture is not its platform's.
+
 - A command refused an existing data directory (another process holds
   it, or another host's lease) no longer changes the directory's mode
   (`init`) or creates `wallet/` in it (a publisher with `identity_file`):
