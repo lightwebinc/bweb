@@ -16,10 +16,9 @@ import (
 
 type allowOnly string
 
-func (a allowOnly) Allow(_ context.Context, subject []byte, _ string) (enforce.Verdict, error) {
-	return enforce.Verdict{Allow: hex.EncodeToString(subject) == string(a), Reason: "not-member"}, nil
+func (a allowOnly) Allow(_ context.Context, subject []byte, _ string) (*enforce.Verdict, error) {
+	return &enforce.Verdict{Allow: hex.EncodeToString(subject) == string(a), Reason: "not-member"}, nil
 }
-func (allowOnly) Forget() {}
 
 // The anchoring runs bstore with every delegate borg did not allow held,
 // and an allowed one walked.

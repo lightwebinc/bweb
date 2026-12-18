@@ -18,6 +18,9 @@ import (
 
 	"github.com/lightwebinc/bcommon/chaincfg"
 	"github.com/lightwebinc/bcommon/feepolicy"
+	"github.com/lightwebinc/borg/borgrec"
+	"github.com/lightwebinc/borg/hostclient"
+	"github.com/lightwebinc/bweb/internal/borgread"
 
 	"github.com/lightwebinc/bweb/siterec"
 )
@@ -239,20 +242,40 @@ type PublisherConfig struct {
 	BstoreHome string     `json:"bstore_home,omitempty"`
 }
 
-// OrgConfig names a borg organization: its hall, its key (66 hex digits)
-// and the hosts its records are read from.
+// OrgConfig names a borg organization: its hall, its origin (the 36-byte
+// outpoint its chain began on, 72 hex digits) and the hosts its records are
+// read from, two or more independent ones.
 type OrgConfig struct {
-	Hall  string   `json:"hall"`
-	Key   string   `json:"key"`
-	Hosts []string `json:"hosts"`
+	Hall   string   `json:"hall"`
+	Origin string   `json:"origin"`
+	Hosts  []string `json:"hosts"`
+}
+
+// OriginBytes is the organization's origin.
+func (o *OrgConfig) OriginBytes() ([36]byte, error) {
+	var out [36]byte
+	b, err := hex.DecodeString(o.Origin)
+	if err != nil || len(b) != len(out) {
+		return out, errors.New("publisher.org: origin is the organization's origin, 72 hex digits")
+	}
+	copy(out[:], b)
+	return out, nil
 }
 
 func (o *OrgConfig) check() error {
 	if o.Hall == "" || len(o.Hosts) == 0 {
 		return errors.New("publisher.org: hall and hosts are required")
 	}
-	if b, err := hex.DecodeString(o.Key); err != nil || len(b) != 33 {
-		return errors.New("publisher.org: key is the organization's key, 66 hex digits")
+	if _, err := o.OriginBytes(); err != nil {
+		return err
+	}
+	if err := borgrec.CheckHall(o.Hall); err != nil {
+		return fmt.Errorf("publisher.org: hall %q: %w", o.Hall, err)
+	}
+	// Two or more independent hosts: one could withhold a revocation
+	// unseen (borg hostclient counts a host once by its normalized URL).
+	if _, err := hostclient.Clients(o.Hosts, hostclient.Options{}); err != nil {
+		return fmt.Errorf("publisher.org: %w", err)
 	}
 	for _, h := range o.Hosts {
 		if u, err := url.Parse(h); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -460,6 +483,14 @@ func (c *Config) check() error {
 	}
 	if err := c.Publisher.check(); err != nil {
 		return err
+	}
+	// A borg organization is read through the host's chain view: its
+	// header source must serve header fields, and its spend backend must
+	// report the block each "unspent" is as of.
+	if c.Publisher.Org != nil && c.Host.Data != "" {
+		if err := borgread.CheckSpec(c.Host.Spec()); err != nil {
+			return fmt.Errorf("publisher.org: host: %w", err)
+		}
 	}
 	if err := c.checkCheck(); err != nil {
 		return err

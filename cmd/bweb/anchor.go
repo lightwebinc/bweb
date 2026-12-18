@@ -2,19 +2,16 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os/exec"
 	"path/filepath"
 	"time"
 
-	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/lightwebinc/borg/enforce"
-	"github.com/lightwebinc/borg/reader"
 
+	"github.com/lightwebinc/bweb/internal/borgread"
 	"github.com/lightwebinc/bweb/internal/delegate"
 	"github.com/lightwebinc/bweb/internal/host"
 	"github.com/lightwebinc/bweb/internal/web"
@@ -43,20 +40,23 @@ func siteAnchor(ctx context.Context, cfg *web.Config, h *host.Host, p *host.Publ
 	if !ok || st.Settings.Bucket == "" {
 		return fmt.Errorf("site %s is not this publisher's, or names no bucket", site)
 	}
-	org, _ := hex.DecodeString(pc.Org.Key)
-	timeout := 10 * time.Second
-	chain := h.View.Chain
+	origin, err := pc.Org.OriginBytes()
+	if err != nil {
+		return err
+	}
+	r, err := borgread.New(h.View, pc.Org.Hall, pc.Org.Hosts, 10*time.Second)
+	if err != nil {
+		return fmt.Errorf("publisher.org: %w", err)
+	}
 	e := &enforce.Enforcer{
-		Reader: &reader.Client{Hosts: pc.Org.Hosts, Headers: h.View.Headers, Timeout: timeout, HTTP: &http.Client{Timeout: timeout}, Floor: &reader.MemFloor{},
-			Source: reader.ProofFunc(func(ctx context.Context, txid string) (*transaction.MerklePath, error) {
-				mp, _, err := chain.Proof(ctx, txid)
-				return mp, err
-			})},
-		Spends:     reader.QuietSpends(chain),
+		Reader: r,
+		// Strict: a delegate is not applied while the organization's
+		// chain is halted or its tip has an unmined spend.
+		Strict:     true,
 		Wallet:     h.Wallet,
 		Originator: "bweb",
 		Hall:       pc.Org.Hall,
-		Org:        org,
+		Origin:     origin,
 	}
 	return anchorWith(ctx, e, pc, st.Settings.Bucket, id, dry, out)
 }
