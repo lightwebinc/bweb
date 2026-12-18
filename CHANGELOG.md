@@ -3,6 +3,12 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Changed
+
+- `site anchor` decides delegates with borg version 2 (organizations named `[hall, origin]`). `publisher.org.key` is replaced by `publisher.org.origin`, the 72-hex-digit outpoint the organization's chain began on, and `publisher.org.hosts` must name two or more independent hosts: one host could withhold a revocation unseen. Each kept receipt is borg's signed record and its signature (`record`, `signature`, with the record read out under `receipt`). Spend answers carry the spender and its proof from the chain view, and the reader checks every block it is told about against the configured header source.
+
 ## 0.18.3 - 2026-12-16
 
 ### Fixed

@@ -3,6 +3,7 @@ package delegate
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -10,30 +11,33 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lightwebinc/bcommon/authz"
 	"github.com/lightwebinc/borg/enforce"
 )
 
 type fake struct {
-	allow   map[string]bool
-	fail    map[string]bool
-	asked   []string
-	forgets int
+	allow map[string]bool
+	fail  map[string]bool
+	asked []string
 }
 
-func (f *fake) Allow(_ context.Context, subject []byte, perm string) (enforce.Verdict, error) {
+// signed is a verdict carrying a record and signature, as one the enforcer
+// signed; the fake's bytes stand in for them.
+func signed(allow bool, reason string) *enforce.Verdict {
+	return &enforce.Verdict{Allow: allow, Reason: reason, Record: []byte{1}, Signature: []byte{2}}
+}
+
+func (f *fake) Allow(_ context.Context, subject []byte, perm string) (*enforce.Verdict, error) {
 	k := hex.EncodeToString(subject)
 	f.asked = append(f.asked, k+" "+perm)
 	if f.fail[k] {
-		return enforce.Verdict{}, errors.New("hosts did not answer")
+		// A read that cannot complete: a deny, with no record, and the error.
+		return &enforce.Verdict{Reason: "unverified"}, errors.New("hosts did not answer")
 	}
 	if f.allow[k] {
-		return enforce.Verdict{Allow: true, Receipt: &authz.Signed{}}, nil
+		return signed(true, "allowed"), nil
 	}
-	return enforce.Verdict{Reason: "not-member", Receipt: &authz.Signed{}}, nil
+	return signed(false, "not-member"), nil
 }
-
-func (f *fake) Forget() { f.forgets++ }
 
 // Each delegate is decided afresh under the site's permission: allowed,
 // denied, undecidable (held: fails closed) and not a key (held); receipts
@@ -46,9 +50,6 @@ func TestCheck(t *testing.T) {
 	out, err := Check(context.Background(), f, site, []string{strings.ToUpper(ok), no, down, "zz"}, dir, time.Unix(1795800000, 0))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if f.forgets != 1 {
-		t.Fatalf("the organization was not read afresh: %d", f.forgets)
 	}
 	want := Permission(site)
 	if want != "bweb/write/ab"+strings.Repeat("00", 31) || len(f.asked) != 3 || f.asked[0] != ok+" "+want {
@@ -63,5 +64,14 @@ func TestCheck(t *testing.T) {
 	files, _ := os.ReadDir(dir)
 	if len(files) != 2 || out[0].Receipt == "" || out[1].Receipt == "" || out[2].Receipt != "" {
 		t.Fatalf("receipts %d %+v", len(files), out)
+	}
+	// A kept receipt is the signed record and its signature, in hex.
+	raw, err := os.ReadFile(out[0].Receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rf receiptFile
+	if err := json.Unmarshal(raw, &rf); err != nil || rf.Record != "01" || rf.Signature != "02" {
+		t.Fatalf("receipt file %s %v", raw, err)
 	}
 }

@@ -18,13 +18,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lightwebinc/borg/borgrec"
 	"github.com/lightwebinc/borg/enforce"
 )
 
-// Decider is borg's enforce.Enforcer as the owner's service uses it.
+// Decider is borg's enforce.Enforcer as the owner's service uses it. Each
+// Allow is a fresh read of the organization: the enforcer keeps no answers.
 type Decider interface {
-	Allow(ctx context.Context, subject []byte, permission string) (enforce.Verdict, error)
-	Forget()
+	Allow(ctx context.Context, subject []byte, permission string) (*enforce.Verdict, error)
 }
 
 // Permission is the borg permission a delegate needs to have its entries in
@@ -39,8 +40,8 @@ type Outcome struct {
 	Receipt string // the file holding the signed receipt, when one was given
 }
 
-// Check asks d afresh (Forget first: tokens are rare, so every anchoring
-// rests on a read of the organization made for it) whether each delegate
+// Check asks d afresh (each Allow is a read of the organization made for
+// it: tokens are rare, so every anchoring rests on its own read) whether each delegate
 // may write site, and keeps each signed receipt under dir. It fails
 // closed: a delegate whose decision cannot be made is not allowed, with
 // the reason. The owner is never a delegate.
@@ -48,7 +49,6 @@ func Check(ctx context.Context, d Decider, site [32]byte, delegates []string, di
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	d.Forget()
 	perm := Permission(site)
 	out := make([]Outcome, 0, len(delegates))
 	for _, k := range delegates {
@@ -64,16 +64,22 @@ func Check(ctx context.Context, d Decider, site [32]byte, delegates []string, di
 		switch {
 		case err != nil:
 			o.Reason = "borg could not decide: " + err.Error()
-		case !v.Allow:
-			o.Reason = v.Reason
+		case v == nil || !v.Allow:
+			if v != nil {
+				o.Reason = v.Reason
+			}
 			if o.Reason == "" {
 				o.Reason = "not allowed"
 			}
 		default:
 			o.Allow = true
 		}
-		if err == nil && v.Receipt != nil {
-			raw, err := json.MarshalIndent(v.Receipt, "", " ")
+		if err == nil && v != nil && len(v.Record) > 0 {
+			raw, err := json.MarshalIndent(receiptFile{
+				Record:    hex.EncodeToString(v.Record),
+				Signature: hex.EncodeToString(v.Signature),
+				Receipt:   v.Receipt,
+			}, "", " ")
 			if err != nil {
 				return nil, err
 			}
@@ -94,6 +100,14 @@ func Check(ctx context.Context, d Decider, site [32]byte, delegates []string, di
 		out = append(out, o)
 	}
 	return out, nil
+}
+
+// receiptFile is a kept receipt: the signed record and its signature, as
+// borgrec.VerifyReceipt checks them, and the record read out for a person.
+type receiptFile struct {
+	Record    string          `json:"record"`
+	Signature string          `json:"signature"`
+	Receipt   borgrec.Receipt `json:"receipt"`
 }
 
 // Held is the keys of outcomes that are not allowed: what an anchoring run

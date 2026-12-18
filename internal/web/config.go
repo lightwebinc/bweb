@@ -239,20 +239,32 @@ type PublisherConfig struct {
 	BstoreHome string     `json:"bstore_home,omitempty"`
 }
 
-// OrgConfig names a borg organization: its hall, its key (66 hex digits)
-// and the hosts its records are read from.
+// OrgConfig names a borg organization: its hall, its origin (the 36-byte
+// outpoint its chain began on, 72 hex digits) and the hosts its records are
+// read from, two or more independent ones.
 type OrgConfig struct {
-	Hall  string   `json:"hall"`
-	Key   string   `json:"key"`
-	Hosts []string `json:"hosts"`
+	Hall   string   `json:"hall"`
+	Origin string   `json:"origin"`
+	Hosts  []string `json:"hosts"`
+}
+
+// OriginBytes is the organization's origin.
+func (o *OrgConfig) OriginBytes() ([36]byte, error) {
+	var out [36]byte
+	b, err := hex.DecodeString(o.Origin)
+	if err != nil || len(b) != len(out) {
+		return out, errors.New("publisher.org: origin is the organization's origin, 72 hex digits")
+	}
+	copy(out[:], b)
+	return out, nil
 }
 
 func (o *OrgConfig) check() error {
 	if o.Hall == "" || len(o.Hosts) == 0 {
 		return errors.New("publisher.org: hall and hosts are required")
 	}
-	if b, err := hex.DecodeString(o.Key); err != nil || len(b) != 33 {
-		return errors.New("publisher.org: key is the organization's key, 66 hex digits")
+	if _, err := o.OriginBytes(); err != nil {
+		return err
 	}
 	for _, h := range o.Hosts {
 		if u, err := url.Parse(h); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
