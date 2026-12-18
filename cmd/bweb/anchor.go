@@ -49,7 +49,10 @@ func siteAnchor(ctx context.Context, cfg *web.Config, h *host.Host, p *host.Publ
 		return fmt.Errorf("publisher.org: %w", err)
 	}
 	e := &enforce.Enforcer{
-		Reader:     r,
+		Reader: r,
+		// Strict: a delegate is not applied while the organization's
+		// chain is halted or its tip has an unmined spend.
+		Strict:     true,
 		Wallet:     h.Wallet,
 		Originator: "bweb",
 		Hall:       pc.Org.Hall,

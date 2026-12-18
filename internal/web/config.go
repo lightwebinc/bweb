@@ -18,6 +18,9 @@ import (
 
 	"github.com/lightwebinc/bcommon/chaincfg"
 	"github.com/lightwebinc/bcommon/feepolicy"
+	"github.com/lightwebinc/borg/borgrec"
+	"github.com/lightwebinc/borg/hostclient"
+	"github.com/lightwebinc/bweb/internal/borgread"
 
 	"github.com/lightwebinc/bweb/siterec"
 )
@@ -266,6 +269,14 @@ func (o *OrgConfig) check() error {
 	if _, err := o.OriginBytes(); err != nil {
 		return err
 	}
+	if err := borgrec.CheckHall(o.Hall); err != nil {
+		return fmt.Errorf("publisher.org: hall %q: %w", o.Hall, err)
+	}
+	// Two or more independent hosts: one could withhold a revocation
+	// unseen (borg hostclient counts a host once by its normalized URL).
+	if _, err := hostclient.Clients(o.Hosts, hostclient.Options{}); err != nil {
+		return fmt.Errorf("publisher.org: %w", err)
+	}
 	for _, h := range o.Hosts {
 		if u, err := url.Parse(h); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("publisher.org: host %q is not an http URL", h)
@@ -472,6 +483,14 @@ func (c *Config) check() error {
 	}
 	if err := c.Publisher.check(); err != nil {
 		return err
+	}
+	// A borg organization is read through the host's chain view: its
+	// header source must serve header fields, and its spend backend must
+	// report the block each "unspent" is as of.
+	if c.Publisher.Org != nil && c.Host.Data != "" {
+		if err := borgread.CheckSpec(c.Host.Spec()); err != nil {
+			return fmt.Errorf("publisher.org: host: %w", err)
+		}
 	}
 	if err := c.checkCheck(); err != nil {
 		return err

@@ -14,6 +14,7 @@ import (
 	"github.com/lightwebinc/bcommon/chaincfg"
 	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/hostset"
+	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/borg/hostclient"
 	"github.com/lightwebinc/borg/nodespend"
 	"github.com/lightwebinc/borg/reader"
@@ -40,39 +41,68 @@ func (h Headers) HashAt(ctx context.Context, height uint32) (chainhash.Hash, err
 // reader needs.
 var ErrNoView = errors.New("borgread: the chain view needs a header source and chain sources")
 
+// ErrNativeHeaders is a header source with no header fields (a bare URL, an
+// overlay bridge's /v1): the reader reads a block's hash by height, which
+// such a source does not serve, so every organization read would fail.
+var ErrNativeHeaders = errors.New("borgread: the header source serves no header fields (a bare URL); borg organizations need one that does, such as chaintracks:URL, arcade:URL (bheaderd's chaintracks), bhs:URL or woc:<network>")
+
+// ErrSpendTip is a spend backend that cannot report its own best block: a
+// reader needs every "unspent" answer to name the block it is as of, read
+// from the backend that answered it.
+var ErrSpendTip = errors.New("borgread: the chain view's spend backend cannot report its best block; borg organizations need a node's spend view (asset:URL, or spend=asset:URL in the chain list)")
+
+// CheckSpec refuses a chain specification a borg reader cannot use: a
+// native header source, or a spend backend other than a node's.
+func CheckSpec(s chaincfg.Spec) error {
+	hs, _ := s.HeadersSpec()
+	kind, _, _, err := headers.Parse(hs)
+	if err != nil {
+		return err
+	}
+	if kind == headers.Native {
+		return ErrNativeHeaders
+	}
+	cs, _ := s.ChainSpec()
+	chain, err := nodeapi.ParseChain(cs, nodeapi.ChainOptions{Headers: &headers.Client{}})
+	if err != nil {
+		return err
+	}
+	if _, err := spendTip(chain); err != nil {
+		return err
+	}
+	return nil
+}
+
+// spendTip is the best block of the backend that answers spends.
+func spendTip(chain *nodeapi.Sources) (nodespend.Tip, error) {
+	if a, ok := chain.Spends.(*nodeapi.Asset); ok {
+		return nodespend.AssetTip(a), nil
+	}
+	return nil, ErrSpendTip
+}
+
 // New is a reader of hall's organizations over v and hosts. Every spend
 // answer carries its spender's bytes and proof (nodespend.Source with Tx
-// and Proofs), and an "unspent" names the block it is as of: the node's
-// best header when the view names a node, else the header source's tip.
+// and Proofs), and an "unspent" names the block it is as of: the best
+// header of the node that answered it.
 func New(v *chaincfg.View, hall string, hosts []string, timeout time.Duration) (*reader.Reader, error) {
 	if v == nil || v.Headers == nil || v.Chain == nil {
 		return nil, ErrNoView
 	}
-	hs, err := hostclient.Hosts(hall, hosts, hostclient.Options{HTTP: &hostset.Client{HTTP: &http.Client{Timeout: timeout}}})
+	if v.Headers.Kind == headers.Native {
+		return nil, ErrNativeHeaders
+	}
+	tip, err := spendTip(v.Chain)
 	if err != nil {
 		return nil, err
 	}
-	tip := nodespend.Tip(headerTip(v.Headers))
-	if v.Asset != nil {
-		tip = nodespend.AssetTip(v.Asset)
+	hs, err := hostclient.Hosts(hall, hosts, hostclient.Options{HTTP: &hostset.Client{HTTP: &http.Client{Timeout: timeout}}})
+	if err != nil {
+		return nil, err
 	}
 	return &reader.Reader{
 		Hosts:   hs,
 		Spends:  &nodespend.Source{Spends: v.Chain, Tip: tip, Tx: v.Chain, Proofs: v.Chain},
 		Headers: Headers{v.Headers},
 	}, nil
-}
-
-func headerTip(c *headers.Client) nodespend.TipFunc {
-	return func(ctx context.Context) (chainhash.Hash, uint32, error) {
-		n, err := c.CurrentHeight(ctx)
-		if err != nil {
-			return chainhash.Hash{}, 0, err
-		}
-		hd, err := c.HeaderAt(ctx, n)
-		if err != nil {
-			return chainhash.Hash{}, 0, err
-		}
-		return hd.Hash, n, nil
-	}
 }

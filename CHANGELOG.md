@@ -7,7 +7,11 @@ until 1.0, a minor release may change the configuration.
 
 ### Changed
 
-- `site anchor` decides delegates with borg version 2 (organizations named `[hall, origin]`). `publisher.org.key` is replaced by `publisher.org.origin`, the 72-hex-digit outpoint the organization's chain began on, and `publisher.org.hosts` must name two or more independent hosts: one host could withhold a revocation unseen. Each kept receipt is borg's signed record and its signature (`record`, `signature`, with the record read out under `receipt`). Spend answers carry the spender and its proof from the chain view, and the reader checks every block it is told about against the configured header source.
+- `site anchor` decides delegates with borg version 2 (organizations named `[hall, origin]`). `publisher.org.key` is replaced by `publisher.org.origin`, the 72-hex-digit outpoint the organization's chain began on, and `publisher.org.hosts` must name two or more independent hosts: one host could withhold a revocation unseen. Each kept receipt is borg's signed record and its signature (`record`, `signature`, with the record read out under `receipt`). Spend answers carry the spender and its proof from the chain view, and the reader checks every block it is told about against the configured header source. Delegates are decided strictly: none is applied while the organization's chain is halted or its tip has an unmined spend.
+
+### Upgrade
+
+- With `publisher.org` set, the configuration is refused unless `host.headers` serves header fields (a bare URL, an overlay bridge's native routes, does not: use `chaintracks:URL`, `arcade:URL` for bheaderd's chaintracks, `bhs:URL` or `woc:<network>`) and `host.chain` answers spends from a node (`asset:URL`, or `spend=asset:URL` in a list): each "unspent" is read as of that node's best block. `publisher.org.hall` must keep borg's hall grammar.
 
 ## 0.18.3 - 2026-12-16
 
