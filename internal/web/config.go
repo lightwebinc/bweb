@@ -357,7 +357,16 @@ type StoreConfig struct {
 	Gateway string `json:"gateway,omitempty"`
 	// GatewayS3 also serves that gateway's S3 face at its own `listen`,
 	// for other clients of the node's store.
-	GatewayS3  bool   `json:"gateway_s3,omitempty"`
+	GatewayS3 bool `json:"gateway_s3,omitempty"`
+	// HostID is this host's identity for the leases of that gateway's
+	// identities (bstore 0.48, bcommon homelock), for a host with no
+	// lasting identity of its own (a container): what `bstore s3d run`
+	// takes from BSTORE_HOST_ID. Empty is host.host_id, and with that empty
+	// too what the system reports.
+	HostID string `json:"host_id,omitempty"`
+	// TakeLease moves those leases to this host: set from the -take-lease
+	// flag only, never from the file.
+	TakeLease  bool   `json:"-"`
 	Endpoint   string `json:"endpoint,omitempty"` // http://127.0.0.1:9000
 	Region     string `json:"region"`
 	AccessKey  string `json:"access_key"`
@@ -458,9 +467,15 @@ func (c *Config) check() error {
 		if c.Store.Endpoint != "" || c.Store.AccessKey != "" || c.Store.Secret != "" {
 			return errors.New("store: gateway runs the gateway in this process; endpoint, access_key and the secret belong to a gateway beside it, give one or the other")
 		}
+		if c.Store.HostID == "" {
+			c.Store.HostID = c.Host.HostID
+		}
 	} else {
 		if c.Store.GatewayS3 {
 			return errors.New("store: gateway_s3 needs gateway")
+		}
+		if c.Store.HostID != "" {
+			return errors.New("store: host_id needs gateway: it names this host to the leases of a gateway in this process")
 		}
 		if c.Store.Endpoint == "" || c.Store.AccessKey == "" || c.Store.Secret == "" {
 			return errors.New("store: gateway, or endpoint, access_key and a secret, is required")

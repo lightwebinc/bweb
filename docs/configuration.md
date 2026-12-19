@@ -72,6 +72,7 @@ reads over S3 (`store.endpoint` and its key; path style, Signature Version
 | --- | --- | --- | --- |
 | `store.gateway` | this, or the endpoint | | the path of a bstore gateway configuration ([operations.md](operations.md#1-the-gateway)). `bweb` opens that gateway in its own process and reads it by a call: every check a read makes is the same, and a node answers nearly three times as many small requests. Do not also run `bstore s3d run` on that configuration: it and its data directory belong to one process at a time. **Sites on demand:** with that gateway configured `read_only` (bstore 0.37.0), a site read from its record is served from the bucket its record names whether or not the gateway's configuration lists it: `bweb` adds the bucket to the gateway when the record names it, with no restart. A gateway that is not `read_only` serves only the buckets its configuration lists. A site whose bucket the gateway does not take (another chain under the same S3 name, or a new bucket on a gateway that is not `read_only`) is not served, `404`, and logged once, until it can be (`bweb_record_polls_total{result="no_bucket"}`) |
 | `store.gateway_s3` | no | `false` | also serve that gateway's S3 face at its own `listen`, for other clients of the node's store |
+| `store.host_id` | no | `host.host_id` | with `store.gateway`: this host's identity for the leases of that gateway's identities, as `BSTORE_HOST_ID` is for `bstore s3d run` ([below](#one-host-at-a-time)). Set it to the host id the gateway's homes were leased under (the one `bstore s3d init` ran with), and keep it the same across restarts. Empty is `host.host_id`, and with that empty too what the system reports. `-host-id` overrides it. Refused without `store.gateway` |
 | `store.endpoint` | this, or the gateway | | `http://127.0.0.1:9000` and the like: scheme, host and port, no path |
 | `store.region` | no | `us-east-1` | the region the gateway signs with (bstore's `region`) |
 | `store.access_key` | with the endpoint | | an access key of the gateway. Give `bweb` a key of its own whose identity the bucket owner has never named a writer: it can then read and never write |
@@ -249,10 +250,13 @@ naming this host, and the lease stays when the process ends. A process on
 another host is refused with the name of the host that holds the lease.
 
 Serving, `init`, `address`, `fund`, `site` and `race` take `-take-lease`
-and `-host-id ID`. Serving takes them only with `host.url`, the one case in
-which it opens a data directory; without it they are refused (exit 2), since
-there is no lease for them to act on. To move a data directory to another
-host:
+and `-host-id ID`. Serving takes them only with `host.url` or
+`store.gateway`, the cases in which it opens a data directory; without
+either they are refused (exit 2), since there is no lease for them to act
+on. With `store.gateway` they act on the gateway's identities too: bstore
+leases each identity's home as `bstore s3d run` does, and `bweb` names
+this host to those leases by `store.host_id` (or `host.host_id`). To move a
+data directory to another host:
 
 1. Stop every bweb process that uses it on the old host (the serving node
    too).

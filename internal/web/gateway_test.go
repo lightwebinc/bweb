@@ -2,12 +2,17 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lightwebinc/bcommon/homelock"
 )
 
 // writerBody is a body the store writes itself: parts, then an error.
@@ -204,4 +209,94 @@ func TestLimiterCountsGatewayReads(t *testing.T) {
 		t.Fatalf("after the slot came back: %v", err)
 	}
 	_ = b.Body.Close()
+}
+
+// gatewayConfig writes a gateway configuration with one writing identity,
+// gw, whose home is not made: a gateway opened on it takes the home's
+// lease, then fails on the wallet that is not there.
+func gatewayConfig(t *testing.T) (cfg, home string) {
+	t.Helper()
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	home = filepath.Join(data, "identities", "gw")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg = filepath.Join(dir, "gateway.json")
+	const unused = "http://127.0.0.1:1"
+	b, err := json.Marshal(map[string]any{
+		"data": data, "node": unused, "settle": "rpc:" + unused + "/rpc", "headers": unused,
+		"hosts": []string{unused}, "providers": []string{unused}, "identities": []string{"gw"}, "listen": "127.0.0.1:0",
+		"buckets": []map[string]string{{"bucket": "site_abcdefghij",
+			"owner": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5", "id": strings.Repeat("ab", 32)}},
+		"access_keys": []map[string]string{{"id": "TESTACCESSKEY", "secret": "test-secret-not-secret", "identity": "gw"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, home
+}
+
+// The gateway in this process leases its identities' homes under
+// store.host_id, as `bstore s3d run` does under BSTORE_HOST_ID: a home
+// leased to that id opens, one leased to another is refused until
+// -take-lease.
+func TestGatewayStoreLeaseHostID(t *testing.T) {
+	cfg, home := gatewayConfig(t)
+	unlock, err := homelock.Lock(context.Background(), home, homelock.Options{HostID: "gateway-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	open := func(c StoreConfig) error {
+		c.Gateway = cfg
+		g, err := NewGatewayStore(context.Background(), c, t.Logf)
+		if err == nil {
+			_ = g.Close()
+			t.Fatal("a gateway with no wallet opened")
+		}
+		return err
+	}
+	if err := open(StoreConfig{HostID: "gateway-2"}); !errors.Is(err, homelock.ErrLeased) {
+		t.Fatalf("another host id: %v, want the lease's refusal", err)
+	}
+	if err := open(StoreConfig{}); !errors.Is(err, homelock.ErrLeased) {
+		t.Fatalf("no host id: %v, want the lease's refusal", err)
+	}
+	if err := open(StoreConfig{HostID: "gateway-1"}); errors.Is(err, homelock.ErrLeased) {
+		t.Fatalf("the lease's own host id was refused: %v", err)
+	}
+	if err := open(StoreConfig{HostID: "gateway-2", TakeLease: true}); errors.Is(err, homelock.ErrLeased) {
+		t.Fatalf("-take-lease was refused: %v", err)
+	}
+	if err := open(StoreConfig{HostID: "gateway-1"}); !errors.Is(err, homelock.ErrLeased) {
+		t.Fatalf("after the lease moved: %v, want the lease's refusal", err)
+	}
+}
+
+// store.host_id needs store.gateway, and with none given the gateway's
+// leases take host.host_id.
+func TestStoreHostID(t *testing.T) {
+	site := []Site{{ID: "a", Hosts: []string{"a.example"}, Bucket: "b"}}
+	c := &Config{Listen: ":1", Store: StoreConfig{Gateway: "/g.json"}, Sites: site}
+	c.Host.Data, c.Host.HostID, c.Host.Network = "/var/lib/bweb", "node-1", "test"
+	if err := c.check(); err != nil || c.Store.HostID != "node-1" {
+		t.Fatalf("host.host_id fallback: %q %v", c.Store.HostID, err)
+	}
+	c = &Config{Listen: ":1", Store: StoreConfig{Gateway: "/g.json", HostID: "gw-1"}, Sites: site}
+	c.Host.Data, c.Host.HostID, c.Host.Network = "/var/lib/bweb", "node-1", "test"
+	if err := c.check(); err != nil || c.Store.HostID != "gw-1" {
+		t.Fatalf("store.host_id: %q %v", c.Store.HostID, err)
+	}
+	c = &Config{Listen: ":1", Store: StoreConfig{Endpoint: "http://x", AccessKey: "k", Secret: "s", HostID: "gw-1"}, Sites: site}
+	if c.check() == nil {
+		t.Fatal("store.host_id without store.gateway was accepted")
+	}
+	o := gatewayOptions(StoreConfig{HostID: "gw-1", TakeLease: true, GatewayS3: true}, nil)
+	if o.HostID != "gw-1" || !o.TakeLease || !o.S3 {
+		t.Fatalf("options %+v", o)
+	}
 }
