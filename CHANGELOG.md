@@ -3,9 +3,12 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.19.0 - 2026-12-19
 
 ### Changed
+
+- Pins borg v0.14.0 and bcommon v0.54.0, the first tagged releases of borg
+  version 2 (the borg pin was an untagged commit of its v2 branch).
 
 - `site anchor` decides delegates with borg version 2 (organizations named `[hall, origin]`). `publisher.org.key` is replaced by `publisher.org.origin`, the 72-hex-digit outpoint the organization's chain began on, and `publisher.org.hosts` must name two or more independent hosts: one host could withhold a revocation unseen. Each kept receipt is borg's signed record and its signature (`record`, `signature`, with the record read out under `receipt`). Spend answers carry the spender and its proof from the chain view, and the reader checks every block it is told about against the configured header source. Delegates are decided strictly: none is applied while the organization's chain is halted or its tip has an unmined spend.
 
