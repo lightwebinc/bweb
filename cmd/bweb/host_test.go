@@ -363,9 +363,40 @@ func TestServeLeaseFlags(t *testing.T) {
 	if err := checkServeLease(&c, leaseFlagsSet(fs)); err != nil {
 		t.Fatal(err)
 	}
+	var g web.Config
+	g.Store.Gateway = "/etc/bstore/gateway.json"
+	if err := checkServeLease(&g, leaseFlagsSet(fs)); err != nil {
+		t.Fatalf("-take-lease on a node with a gateway in its process: %v", err)
+	}
 	none := flag.NewFlagSet("bweb", flag.ContinueOnError)
 	leaseFlags(none)
 	if err := checkServeLease(&web.Config{}, leaseFlagsSet(none)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestLeaseStore: serving, -host-id goes over store.host_id and
+// -take-lease reaches the gateway in this process; with neither flag
+// store.host_id stands.
+func TestLeaseStore(t *testing.T) {
+	fs := flag.NewFlagSet("bweb", flag.ContinueOnError)
+	lease := leaseFlags(fs)
+	if err := fs.Parse([]string{"-host-id", "web-1", "-take-lease"}); err != nil {
+		t.Fatal(err)
+	}
+	c := web.StoreConfig{Gateway: "/g.json", HostID: "from-file"}
+	leaseStore(&c, lease)
+	if c.HostID != "web-1" || !c.TakeLease {
+		t.Fatalf("with the flags: %+v", c)
+	}
+	none := flag.NewFlagSet("bweb", flag.ContinueOnError)
+	lease = leaseFlags(none)
+	if err := none.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	c = web.StoreConfig{Gateway: "/g.json", HostID: "from-file"}
+	leaseStore(&c, lease)
+	if c.HostID != "from-file" || c.TakeLease {
+		t.Fatalf("without the flags: %+v", c)
 	}
 }

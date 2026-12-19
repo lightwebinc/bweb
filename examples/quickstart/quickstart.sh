@@ -16,7 +16,7 @@
 # first time (images and 100 blocks of a local chain).
 set -euo pipefail
 
-BSTORE_VERSION=${BSTORE_VERSION:-0.47.2}   # the bstore release the sandbox runs
+BSTORE_VERSION=${BSTORE_VERSION:-0.48.2}   # the bstore release the sandbox runs
 WEB_PORT=${WEB_PORT:-8480}                 # where bweb answers
 export BSTORE_S3_PORT=${BSTORE_S3_PORT:-9000}
 project=bweb-quickstart
@@ -150,6 +150,8 @@ step "5. the same site with the gateway inside bweb (store.gateway)"
 # opens a gateway on the same data directory itself and reads it by a call.
 # The configuration is the sandbox gateway's, with a web node's read
 # settings; S3 stays up (store.gateway_s3) so the site can still be put.
+# bweb leases the gateway's identity under the sandbox gateway's host id
+# (store.host_id): the lease names that id, not a container.
 dc stop gateway >/dev/null
 cat >gateway.json <<JSON
 {

@@ -82,6 +82,7 @@ func serve() int {
 	where := cfg.Store.Endpoint
 	var gws *web.GatewayStore
 	if cfg.Store.Gateway != "" {
+		leaseStore(&cfg.Store, lease)
 		g, err := web.NewGatewayStore(context.Background(), cfg.Store, log.Printf)
 		if err != nil {
 			log.Fatalf("bweb: %v", err)

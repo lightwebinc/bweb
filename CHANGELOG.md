@@ -3,6 +3,12 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Fixed
+
+- A node with `store.gateway` opens the gateway under a host id for its identities' leases (bstore 0.48 leases a gateway's homes). The new key `store.host_id` names it (default `host.host_id`), and serving's `-host-id` and `-take-lease` now act on those leases too. Without it a node in a container was refused with `the home ... is leased to the host <container id>`. The quickstart runs bstore 0.48.2.
+
 ## 0.19.0 - 2026-12-19
 
 ### Changed

@@ -23,13 +23,20 @@ type GatewayStore struct {
 
 // NewGatewayStore opens the gateway whose configuration c names. The
 // identities that configuration names must exist (`bstore s3d init`), and
-// no other process may run it.
+// no other process may run it. Their homes are leased to this host
+// (c.HostID; bcommon homelock), as `bstore s3d run` leases them.
 func NewGatewayStore(ctx context.Context, c StoreConfig, logf func(string, ...any)) (*GatewayStore, error) {
-	g, err := gateway.Open(ctx, c.Gateway, gateway.Options{Logf: logf, LockWait: time.Minute, S3: c.GatewayS3})
+	g, err := gateway.Open(ctx, c.Gateway, gatewayOptions(c, logf))
 	if err != nil {
 		return nil, fmt.Errorf("store: gateway %s: %w", c.Gateway, err)
 	}
 	return &GatewayStore{g: g, limiter: newLimiter(c)}, nil
+}
+
+// gatewayOptions are the options the gateway c names is opened with: its
+// identities' leases under c's host id, moved here with c.TakeLease.
+func gatewayOptions(c StoreConfig, logf func(string, ...any)) gateway.Options {
+	return gateway.Options{Logf: logf, LockWait: time.Minute, S3: c.GatewayS3, HostID: c.HostID, TakeLease: c.TakeLease}
 }
 
 // Buckets are the S3 names of the buckets the gateway serves.

@@ -2,7 +2,8 @@
   "listen": "0.0.0.0:8480",
   "store": {
     "gateway": "/etc/bstore/gateway.json",
-    "gateway_s3": true
+    "gateway_s3": true,
+    "host_id": "quickstart-gateway"
   },
   "deny_file": "/etc/bweb/deny.txt",
   "sites": [

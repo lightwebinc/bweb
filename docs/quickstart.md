@@ -21,7 +21,7 @@ examples/quickstart/quickstart.sh down       # tear down a kept run
 | --- | --- | --- |
 | `WEB_PORT` | `8480` | where `bweb` answers, on `127.0.0.1` |
 | `BSTORE_S3_PORT` | `9000` | where the bstore gateway answers, on `127.0.0.1` |
-| `BSTORE_VERSION` | `0.47.2` | the bstore release the sandbox runs |
+| `BSTORE_VERSION` | `0.48.2` | the bstore release the sandbox runs |
 | `WORK` | `~/.cache/bweb-quickstart` | the run's files |
 
 ## What it builds
@@ -91,7 +91,10 @@ gateway held the bytes to before it served them.
 is started again with [examples/quickstart/bweb-gateway.json](../examples/quickstart/bweb-gateway.json),
 whose `store.gateway` names a gateway configuration on the same data
 directory. `bweb` opens the gateway in its own process and reads it by a
-call; the checks of step 4 are made again and answer the same. With
+call; the checks of step 4 are made again and answer the same. Its
+`store.host_id` is the sandbox gateway's host id (`quickstart-gateway`): the
+gateway's identity is leased to that id, and a container has no lasting
+host name of its own. With
 `store.gateway_s3` the same process still answers S3 on port 9000, so a
 kept run (`KEEP=1`) is one process that serves the site and takes its puts.
 

@@ -37,10 +37,13 @@ bweb whois [-engine URL] [-json] URL
 const leaseUsage = `lease flags, on serving and on init, address, fund, site and race:
   -host-id ID     this host's identity for the data directory's lease, for a host
                   with no lasting identity of its own (a container); keep it the
-                  same across restarts (key host_id in the host or publisher block,
-                  in a file outside the data directory; there is no environment variable)
+                  same across restarts (key host_id in the host, publisher or store
+                  block, in a file outside the data directory; there is no
+                  environment variable). Serving, it is also the identity for the
+                  leases of a gateway in this process (store.gateway)
   -take-lease     move the data directory's lease to this host: once, after
-                  nothing on the host that holds it uses the directory`
+                  nothing on the host that holds it uses the directory; serving,
+                  also the leases of a gateway in this process`
 
 // leaseFlagsSet reports whether -take-lease or -host-id was given on fs.
 func leaseFlagsSet(fs *flag.FlagSet) bool {
@@ -50,13 +53,22 @@ func leaseFlagsSet(fs *flag.FlagSet) bool {
 }
 
 // checkServeLease refuses the lease flags on a node that opens no data
-// directory (no host.url): there is no lease for them to act on, and an
-// operator who passed them meant something that would not happen.
+// directory: no host.url and no gateway in this process (store.gateway).
+// There is no lease for them to act on, and an operator who passed them
+// meant something that would not happen.
 func checkServeLease(c *web.Config, set bool) error {
-	if set && c.Host.URL == "" {
-		return errors.New("-take-lease and -host-id act on the data directory a node advertises from (host.url); this configuration opens none. Use them with bweb address, fund, site or race")
+	if set && c.Host.URL == "" && c.Store.Gateway == "" {
+		return errors.New("-take-lease and -host-id act on the data directory a node advertises from (host.url) and on the homes of a gateway in this process (store.gateway); this configuration opens neither. Use them with bweb address, fund, site or race")
 	}
 	return nil
+}
+
+// leaseStore applies the lease flags to the gateway in this process:
+// -host-id over store.host_id, and -take-lease to its identities' homes.
+func leaseStore(c *web.StoreConfig, lease func(*web.HostConfig)) {
+	h := web.HostConfig{HostID: c.HostID}
+	lease(&h)
+	c.HostID, c.TakeLease = h.HostID, h.TakeLease
 }
 
 // leaseFlags adds -take-lease and -host-id to fs. The returned function
