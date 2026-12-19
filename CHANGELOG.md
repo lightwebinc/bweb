@@ -3,7 +3,13 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.19.1 - 2026-12-19
+
+### Changed
+
+- Pins bcommon v0.56.1 (was v0.54.0), the version overlay-engine pins,
+  and borg v0.15.0 (was v0.14.0), the latest borg release. No API change
+  reached bweb.
 
 ### Fixed
 
