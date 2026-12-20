@@ -399,6 +399,13 @@ type Site struct {
 	// Headers are response headers set by path, first match of each name
 	// wins, in order.
 	Headers []HeaderRule `json:"headers,omitempty"`
+	// Record is the site record it was read from, or nil for a site the
+	// configuration sets: a version 2 record's name hashes and redirect
+	// rules are read from it.
+	Record *siterec.Site `json:"-"`
+	// Claimed is a site whose names are its record's claim, not names the
+	// configuration binds.
+	Claimed bool `json:"-"`
 }
 
 // HeaderRule sets response headers on paths with a prefix and a suffix

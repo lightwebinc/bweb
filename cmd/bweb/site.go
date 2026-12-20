@@ -31,7 +31,7 @@ bweb site anchor -config FILE -site ID [-dry-run]
                                   bweb/write/<site>; the others are held (bstore anchor
                                   -only-writer) and every signed receipt is kept
 
-settings: -index index.html  -error 404.html  -public=true  -headers rules.json
+settings: -index index.html  -error 404.html  -public=true  -headers rules.json  -redirects redirects.json
           rules.json is header rules in the form of the server's configuration:
           [{"prefix": "/assets/", "set": {"Cache-Control": "max-age=3600"}}]
           A record is stricter than a node's own file: it also refuses Content-Type
@@ -58,6 +58,7 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 	errDoc := fs.String("error", "", "the error document's key")
 	public := fs.Bool("public", true, "whether the site is served")
 	headers := fs.String("headers", "", "a JSON file of header rules")
+	redirects := fs.String("redirects", "", "a JSON file of redirect rules: [{\"name\": \"old.example.com\", \"prefix\": \"/\", \"target\": \"https://www.example.com/\", \"status\": 301}]")
 	dry := fs.Bool("dry-run", false, "anchor: plan and report, mint nothing")
 	lease := leaseFlags(fs)
 	if err := fs.Parse(args[2:]); err != nil {
@@ -121,6 +122,16 @@ func siteCmd(ctx context.Context, args []string, out io.Writer) error {
 		}
 		if set["public"] {
 			s.Public = *public
+		}
+		if set["redirects"] {
+			raw, err := os.ReadFile(*redirects)
+			if err != nil {
+				return err
+			}
+			s.Redirects = nil
+			if err := json.Unmarshal(raw, &s.Redirects); err != nil {
+				return fmt.Errorf("%s: %w", *redirects, err)
+			}
 		}
 		if set["headers"] {
 			raw, err := os.ReadFile(*headers)

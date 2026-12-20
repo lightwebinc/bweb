@@ -34,7 +34,7 @@ const writeIdle = 30 * time.Second
 
 // Server answers readers.
 type Server struct {
-	sites atomic.Pointer[map[string]*Site] // by host
+	sites atomic.Pointer[siteTable]
 	store Store
 	deny  *Deny
 	// denyGen is the load of the deny list whose problems were logged.
@@ -102,18 +102,57 @@ func NewServer(c *Config, store Store, deny *Deny) *Server {
 	return s
 }
 
-// SetSites replaces the sites served, by host. A name two sites carry goes
-// to the first. Requests in flight finish on the site they started with.
+// siteTable is the sites served, by name. A name the configuration binds
+// (bound) wins. Otherwise a name is a record's claim: one version 1 record
+// that lists it (claimed), or a version 2 record whose name hashes hold its
+// hash (hashed, matched at the request, since a hash cannot be listed by
+// name). A name two records claim is served by neither.
+type siteTable struct {
+	bound   map[string]*Site
+	claimed map[string]*Site
+	hashed  []*Site
+}
+
+// site is the site that answers name, or nil.
+func (t *siteTable) site(name string) *Site {
+	if t == nil {
+		return nil
+	}
+	if s := t.bound[name]; s != nil {
+		return s
+	}
+	found := t.claimed[name]
+	for _, s := range t.hashed {
+		if s.Record.Answers(name) {
+			if found != nil {
+				return nil
+			}
+			found = s
+		}
+	}
+	return found
+}
+
+// SetSites replaces the sites served. A name two sites carry goes to the
+// first. Requests in flight finish on the site they started with.
 func (s *Server) SetSites(sites []*Site) {
-	m := map[string]*Site{}
+	t := &siteTable{bound: map[string]*Site{}, claimed: map[string]*Site{}}
 	for _, site := range sites {
+		m := t.bound
+		if site.Claimed {
+			m = t.claimed
+			if site.Record != nil && site.Record.Version == 2 {
+				t.hashed = append(t.hashed, site)
+				continue
+			}
+		}
 		for _, h := range site.Hosts {
 			if _, taken := m[h]; !taken {
 				m[h] = site
 			}
 		}
 	}
-	s.sites.Store(&m)
+	s.sites.Store(t)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +208,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return "none"
 	}
-	site := (*s.sites.Load())[hostOf(r.Host)]
+	site := s.sites.Load().site(hostOf(r.Host))
 	if site == nil || !site.Public {
 		http.Error(w, "no such site", http.StatusNotFound)
 		return "none"
@@ -192,6 +231,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 	}
 	dir := strings.HasSuffix(p, "/")
 	p = path.Clean(p)
+	// A redirect rule of the site's record (version 2) answers before the
+	// store is read: the record decides it, as it decides headers.
+	if site.Record != nil {
+		rp := p
+		if dir && rp != "/" {
+			rp += "/"
+		}
+		if loc, status, ok := site.Record.RedirectFor(hostOf(r.Host), rp); ok {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(status)
+			return site.ID
+		}
+	}
 	key := strings.TrimPrefix(p, "/")
 	if dir || key == "" {
 		if key != "" {

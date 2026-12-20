@@ -124,10 +124,16 @@ func New(ref Reference, site *siterec.Site, samples int, firstByte time.Duration
 	if !ok {
 		return nil, fmt.Errorf("bucket %s has no S3 name", site.Bucket)
 	}
-	if len(site.Hosts) == 0 {
+	host := ""
+	if len(site.Hosts) > 0 {
+		host = site.Hosts[0]
+	}
+	if host == "" && site.Version != 2 {
 		return nil, errors.New("the site names no host")
 	}
-	return &Challenge{Ref: ref, Bucket: bucket, Host: site.Hosts[0], Index: site.Index, Error: site.Error, Samples: samples, FirstByte: firstByte}, nil
+	// A version 2 record names its hosts by hash only: the caller sets
+	// Host to a name the site answers (siterec.Site.Answers) before Run.
+	return &Challenge{Ref: ref, Bucket: bucket, Host: host, Index: site.Index, Error: site.Error, Samples: samples, FirstByte: firstByte}, nil
 }
 
 // Result is what one challenge found.
@@ -252,6 +258,9 @@ func (c *Challenge) Run(ctx context.Context, base string) (Result, error) {
 	var res Result
 	if c.client == nil {
 		return res, errors.New("the challenge is not prepared")
+	}
+	if c.Host == "" {
+		return res, errors.New("the challenge has no host name to ask for")
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

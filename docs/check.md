@@ -74,7 +74,7 @@ GET /v1/advertised?site=<64 hex>[&fresh=1]
 
 | Endpoint | Challenges |
 | --- | --- |
-| `/v1/check` | each address named, exactly, at `http://<addr>:<port>` with the site's first host name in `Host`. An address that is not public is refused unread unless a `check.private` range holds it; inside one, it is dialed as a literal address |
+| `/v1/check` | each address named, exactly, at `http://<addr>:<port>` with the site's first host name in `Host` (a version 2 record names its hosts by hash only: the question then names one, see `name`). An address that is not public is refused unread unless a `check.private` range holds it; inside one, it is dialed as a literal address |
 | `/v1/advertised` | each live advertisement of the site (section 3), at each address its URL resolves to, through a client pinned to that address: it dials only that address, with the challenge client's timeouts and no redirects, and TLS still names the URL's host. An address that is not public is refused unread unless a range allows it. A URL that does not resolve has no entry |
 
 **At most `check.max_addrs` addresses a request** (16 by default). A

@@ -51,7 +51,11 @@ func whoisCmd(ctx context.Context, args []string, out io.Writer) error {
 		if w.Named {
 			named = "names"
 		}
-		line("hosts", fmt.Sprintf("%s (the record %s %s)", strings.Join(w.Hosts, ", "), named, w.Host))
+		hosts := strings.Join(w.Hosts, ", ")
+		if w.NameHashes > 0 {
+			hosts = fmt.Sprintf("%d names by hash", w.NameHashes)
+		}
+		line("hosts", fmt.Sprintf("%s (the record %s %s)", hosts, named, w.Host))
 	}
 	for _, r := range w.Races {
 		line("race", fmt.Sprintf("%s: %d satoshis to %d servers, a term of %d s, hosting output %s", r.Terms, r.Satoshis, r.K, r.Term, r.Hosting))

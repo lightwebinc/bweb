@@ -3,6 +3,23 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Changed
+
+- The site record's version 2 (`bws` 0x02, `docs/spec.md` section 2.1):
+  the record holds each name as `SHA-256("bweb site name v1" || site ||
+  name)` in place of the name, and carries redirect rules (a name or any,
+  a path prefix, a target, 301/302/307/308). `bweb site mint` and `update`
+  write version 2; `-redirects FILE` sets the rules. Nodes read both
+  versions; a version 1 token never follows a version 2 one.
+
+### Upgrade
+
+- A node before this release refuses a version 2 token (`magic`) and keeps
+  answering the site's last version 1 token. Upgrade the nodes that serve a
+  site before its owner publishes with this release.
+
 ## 0.19.1 - 2026-12-19
 
 ### Changed

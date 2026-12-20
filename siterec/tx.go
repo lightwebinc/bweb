@@ -36,6 +36,9 @@ const (
 
 	// DomainSiteID is hashed into a site id.
 	DomainSiteID = "bweb site id v1"
+	// DomainSiteName is hashed with a site id into a version 2 record's
+	// name hash (NameHash).
+	DomainSiteName = "bweb site name v1"
 )
 
 // Tags under the prefix "bw".
