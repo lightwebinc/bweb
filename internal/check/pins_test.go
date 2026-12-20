@@ -45,9 +45,10 @@ func TestCheckPins(t *testing.T) {
 	if a.Servers[0].TLS != nil || strings.Contains(body, `"tls"`) {
 		t.Fatalf("no pins: %s", body)
 	}
-	// A TLS port with nothing on it fails, with an empty hash.
+	// A TLS port with nothing on it leaves the challenge's verdict as it
+	// is, with an empty hash: a new member has no certificate yet.
 	code, a, _ = g.get(g.checkPath(port, "&tls_port=1&pin="+pin, "127.0.0.1"))
-	if s := a.Servers[0]; code != http.StatusOK || s.Pass || s.TLS == nil || *s.TLS != "" || !strings.HasPrefix(s.Reason, "tls key: no handshake") {
+	if s := a.Servers[0]; code != http.StatusOK || !s.Pass || s.TLS == nil || *s.TLS != "" || !strings.HasPrefix(s.Reason, "tls key: no handshake") {
 		t.Fatalf("no handshake: %+v", s)
 	}
 	for _, q := range []string{"&pin=AB", "&pin=" + strings.Repeat("A", 64), "&tls_port=0&pin=" + pin, "&name=Docs.Example.Com.x_", "&name=other.example.com",

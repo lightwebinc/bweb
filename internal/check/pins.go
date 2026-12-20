@@ -120,8 +120,11 @@ func presented(ctx context.Context, addr, name string) (string, error) {
 	return SPKIHash(certs[0].RawSubjectPublicKeyInfo), nil
 }
 
-// pinCheck adds the TLS key's verdict to srv: it fails unless the key the
-// server presents at the TLS port is among the pins.
+// pinCheck adds the TLS key's verdict to srv: a completed handshake with a
+// key not among the pins fails it. No handshake (refused, reset, timeout,
+// an alert, no certificate for the name) leaves the challenge's verdict as
+// it is, with tls "": a new member holds no certificate for a front-door
+// name until it is answered (bdns docs/render.md section 5.4).
 func (c *Checker) pinCheck(ctx context.Context, srv Server, ip net.IP, name string, q *pinQuestion) Server {
 	got := ""
 	srv.TLS = &got
@@ -130,7 +133,9 @@ func (c *Checker) pinCheck(ctx context.Context, srv Server, ip net.IP, name stri
 	}
 	h, err := presented(ctx, net.JoinHostPort(ip.String(), strconv.Itoa(q.tlsPort)), name)
 	if err != nil {
-		srv.Pass, srv.Reason = false, "tls key: no handshake at port "+strconv.Itoa(q.tlsPort)+": "+err.Error()
+		if srv.Reason == "" {
+			srv.Reason = "tls key: no handshake at port " + strconv.Itoa(q.tlsPort) + ": " + err.Error()
+		}
 		return srv
 	}
 	got = h

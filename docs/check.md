@@ -157,7 +157,7 @@ Every error answer is `{"error": "<why>"}`.
 | --- | --- | --- |
 | `name` | a lower-case DNS name the site's record answers to (a version 1 host, or one whose hash a version 2 record holds) | the challenge sends it in `Host` and TLS names it. Absent: the record's first host name. A version 2 record names its hosts by hash only, so for it `name` is required (`400` without it). A name the record does not answer to is `400` |
 | `tls_port` | 1 to 65,535; default 443 | the port of the TLS key check |
-| `pin` | 64 lower-case hex digits, at most 4, repeatable | for each address, after the challenge, a TLS handshake at `<address>:<tls_port>` with SNI `name`, verifying no chain: the verdict fails with a reason starting `tls key` unless the SHA-256 of the leaf certificate's SubjectPublicKeyInfo is a pin. The renderer sends the hashes of the member's host record key 10, the same that it renders as `TLSA 3 1 1` |
+| `pin` | 64 lower-case hex digits, at most 4, repeatable | for each address, after the challenge, a TLS handshake at `<address>:<tls_port>` with SNI `name`, verifying no chain. A completed handshake whose leaf certificate's SubjectPublicKeyInfo does not hash (SHA-256) to a pin fails the verdict, with a reason starting `tls key`. No handshake (refused, reset, timeout, an alert, no certificate for the name) leaves the challenge's verdict as it is, `tls` `""`, and the reason may note `tls key: no handshake`: a new member holds no certificate for a front-door name before it is answered. The renderer sends the hashes of the member's host record key 10, the same that it renders as `TLSA 3 1 1` |
 
 A verdict is kept per site, address, port, name and pins.
 
