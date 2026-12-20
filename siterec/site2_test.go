@@ -169,3 +169,54 @@ func TestSameChainNeverBackToV1(t *testing.T) {
 		t.Fatal("same chain")
 	}
 }
+
+// TestRedirectNoOpenRedirect holds a rule's tail to a path on the target:
+// a backslash, raw or encoded, matches no rule, a tail is percent-encoded,
+// and no location starts with "//" or "/\".
+func TestRedirectNoOpenRedirect(t *testing.T) {
+	s := site2()
+	s.Redirects = []Redirect{{Prefix: "/old/", Target: "/", Status: 301}}
+	for _, tc := range []struct{ path, loc string }{
+		{"/old/%5Cevil.com", ""},
+		{"/old/%5cevil.com", ""},
+		{"/old/\\evil.com", ""},
+		{"/old//evil.com", ""},
+		{"/old/%0d%0aSet-Cookie:x=1", "/%0d%0aSet-Cookie:x=1"},
+		{"/old/a\r\nb", "/a%0D%0Ab"},
+		{"/old/50%", "/50%25"},
+		{"/old/a b", "/a%20b"},
+		{"/old/x/y", "/x/y"},
+	} {
+		loc, _, ok := s.RedirectFor("docs.example.com", tc.path)
+		if loc != tc.loc || ok != (tc.loc != "") {
+			t.Errorf("RedirectFor(%q) = %q %v, want %q", tc.path, loc, ok, tc.loc)
+		}
+	}
+	for _, r := range []Redirect{
+		{Prefix: "/a/", Target: "/\\evil.example/", Status: 301},
+		{Prefix: "/a\\/", Target: "/b/", Status: 301},
+		{Prefix: "/a/", Target: "https://x.example/\\", Status: 301},
+	} {
+		if r.check() == nil {
+			t.Errorf("rule %+v passed", r)
+		}
+	}
+}
+
+// TestFoldNameASCII refuses a name that is not ASCII, so no Unicode case
+// rule (the Kelvin sign lowers to "k") makes another name one of a site's.
+func TestFoldNameASCII(t *testing.T) {
+	if f, ok := FoldName("Docs.Example.COM."); !ok || f != "docs.example.com" {
+		t.Fatalf("FoldName = %q %v", f, ok)
+	}
+	if f, _ := FoldName("a.example.."); f != "a.example." {
+		t.Fatalf("more than one dot taken: %q", f)
+	}
+	s := site2()
+	if _, ok := FoldName("Key.example"); ok {
+		t.Fatal("non-ASCII folded")
+	}
+	if s.Answers("DOCS.EXAMPLE.CO\u041c") || s.Answers("docs.example.com..") {
+		t.Fatal("answered a name it does not carry")
+	}
+}

@@ -193,11 +193,15 @@ A rules file:
 The record holds each name as a hash under the site's id, not the name
 itself, so the site's public topic does not list the domains it answers to
 ([spec.md](spec.md) section 2.1). Your own `sites.json` keeps the names.
+The hash is salted with the site's id, which is public: it keeps your
+names from a casual reader, but anyone who guesses a name can confirm it.
+Do not count on it to keep a name secret.
 
 A redirects file sends a second name to the first and a moved page to its
 new place. The first matching rule answers; a prefix ending in `/` matches
 the paths below it, and the rest of the path is added to a target ending
-in `/`. Status is 301, 302, 307 or 308; `name` (optional) must be one of
+in `/`. A prefix or target may not hold a backslash. Status is 301, 302,
+307 or 308; `name` (optional) must be one of
 `-hosts`:
 
 ```json

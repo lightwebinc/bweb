@@ -13,6 +13,12 @@ until 1.0, a minor release may change the configuration.
   a path prefix, a target, 301/302/307/308). `bweb site mint` and `update`
   write version 2; `-redirects FILE` sets the rules. Nodes read both
   versions; a version 1 token never follows a version 2 one.
+- A redirect's added path is taken from the request path as sent and
+  percent-encoded; a backslash in a prefix, a target or the added path is
+  refused, and a path `Location` never starts with `//` or `/\`.
+- Names are folded ASCII only (any other byte matches no site), lower
+  case, one trailing dot off. A node keeps what each name it is asked for
+  resolved to, per load of its sites, so a name asked again costs no hash.
 
 - The fixed front (`docs/front.md`): one Caddy file and one NGINX file for
   the release, with nothing in them about any one site, and a short
