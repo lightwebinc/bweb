@@ -19,6 +19,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: lightwebinc/ci/pin-check@5de03747eaeb8385fde504087a3e78c0e221d2df # v0.8.1
+      # bweb has no package.json: its version is the CHANGELOG's. A tag
+      # with no "## X - date" heading of its own is a release nobody wrote
+      # up, so it stops here as a package version that is not the tag's.
+      - name: the CHANGELOG's version is the tag's
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -Eq "^## ${v//./\\.} - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" CHANGELOG.md || { echo "CHANGELOG.md has no '## ${v} - <date>' heading for the tag $GITHUB_REF_NAME"; exit 1; }
 
   # bweb ships one command somebody installs. Four platforms, each tarball
   # holding the static binary beside the licenses.
