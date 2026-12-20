@@ -3,7 +3,7 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.20.0 - 2026-12-20
 
 ### Changed
 
@@ -19,7 +19,6 @@ until 1.0, a minor release may change the configuration.
 - Names are folded ASCII only (any other byte matches no site), lower
   case, one trailing dot off. A node keeps what each name it is asked for
   resolved to, per load of its sites, so a name asked again costs no hash.
-
 - The fixed front (`docs/front.md`): one Caddy file and one NGINX file for
   the release, with nothing in them about any one site, and a short
   operator include. Caddy asks `bweb`'s new gate,
@@ -33,7 +32,6 @@ until 1.0, a minor release may change the configuration.
   `8844e186ac6d3811f8051e9388b731e285c9d9e3a85310d055cf86bd102d877a`,
   nginx.conf
   `4e0c53fd781fd7bfe1fa992bcbcabc6d62ba7f8f8c1e6f14cdc0a48ef823bf78`.
-
 - The loopback checker (`bweb check`, bdns's contract): `/v1/check` takes
   `name`, `tls_port` and up to four `pin`s; with pins each address's TLS
   key is compared with them and the verdict carries `tls`, the hash
@@ -46,10 +44,12 @@ until 1.0, a minor release may change the configuration.
   to 120 requests a minute (`429`).
 - `bweb whois -pin HASH`: trust no certificate authority; the server's TLS
   key must hash to a pin.
-
 - `bweb manifest write` and `check` (`docs/manifest.md`): `/manifest.json`
   written from the zone's `_overlay` and `_trust` bindings (bcommon
   `binding`), stored as an ordinary object, and held to the bindings.
+  `-name` is required, and every binding line must be a TXT record whose
+  owner stands at that name; `write -out` replaces its file whole; `check`
+  compares `metanet.overlays` and `metanet.trust` as canonical JSON.
 - Pins bcommon at the commit of its `binding` package (bcommon pull
   request 114), and go-sdk v1.7.12 with it: re-pinned to the bcommon release
   that carries it before this version is tagged.

@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"strings"
 
 	"github.com/lightwebinc/bcommon/binding"
@@ -42,9 +41,10 @@ type Metanet struct {
 // Read takes binding texts: one a line, either the text itself
 // (v=overlay1 ...) or a TXT record as a zone file or `bdns` prints it,
 // the text quoted. Blank lines and lines starting with # are passed over,
-// as are bindings of other labels. With name set, a line that names its
-// owner must be _overlay.<name> or _trust.<name>, or _overlay or _trust
-// relative to the apex.
+// as are bindings of other labels. With name set, every overlay or trust
+// line must name its owner (a TXT record), and that owner must be
+// _overlay.<name> or _trust.<name>, or _overlay or _trust relative to the
+// apex: a bare text could be any domain's.
 func Read(r io.Reader, name string) (*Metanet, error) {
 	m := &Metanet{}
 	sc := bufio.NewScanner(io.LimitReader(r, 1<<20))
@@ -75,6 +75,9 @@ func Read(r io.Reader, name string) (*Metanet, error) {
 		}
 		if b.Label != "overlay" && b.Label != "trust" {
 			continue
+		}
+		if owner == "" && name != "" {
+			return nil, fmt.Errorf("line %d: a %s binding with no owner: give the TXT record, with its owner name", n, b.Label)
 		}
 		if owner != "" && name != "" {
 			want := binding.Owner(b.Label, strings.TrimSuffix(name, "."))
@@ -114,8 +117,14 @@ func Read(r io.Reader, name string) (*Metanet, error) {
 func Write(base []byte, m *Metanet) ([]byte, error) {
 	doc := map[string]any{}
 	if len(bytes.TrimSpace(base)) > 0 {
-		if err := json.Unmarshal(base, &doc); err != nil {
+		// Numbers as they are written: a float64 would round a large one.
+		dec := json.NewDecoder(bytes.NewReader(base))
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err != nil {
 			return nil, fmt.Errorf("the base manifest: %w", err)
+		}
+		if dec.More() {
+			return nil, errors.New("the base manifest: more than one JSON value")
 		}
 	}
 	meta, _ := doc["metanet"].(map[string]any)
@@ -152,36 +161,74 @@ func Write(base []byte, m *Metanet) ([]byte, error) {
 var ErrDisagrees = errors.New("manifest: the stored manifest disagrees with the bindings")
 
 // Check holds a stored manifest to the bindings: its metanet.overlays and
-// metanet.trust are exactly m's (absent when m has none). Other members are
-// the publisher's and are not read.
+// metanet.trust are exactly m's (absent when m has none), compared as
+// canonical JSON, so a member the bindings do not set (an extra key in
+// trust, an empty icon, a number for a string) disagrees. Other members of
+// the file are the publisher's and are not read.
 func Check(stored []byte, m *Metanet) error {
 	if len(stored) > MaxManifest {
 		return fmt.Errorf("%w: over %d bytes", ErrDisagrees, MaxManifest)
 	}
 	var doc struct {
-		Metanet *Metanet `json:"metanet"`
+		Metanet map[string]json.RawMessage `json:"metanet"`
 	}
 	if len(bytes.TrimSpace(stored)) > 0 {
 		if err := json.Unmarshal(stored, &doc); err != nil {
 			return fmt.Errorf("%w: not JSON: %v", ErrDisagrees, err)
 		}
 	}
-	got := doc.Metanet
-	if got == nil {
-		got = &Metanet{}
+	var wantOverlays, wantTrust any
+	if len(m.Overlays) > 0 {
+		wantOverlays = m.Overlays
 	}
-	if len(got.Overlays) == 0 {
-		got.Overlays = nil
+	if m.Trust != nil {
+		wantTrust = m.Trust
 	}
-	want := *m
-	if len(want.Overlays) == 0 {
-		want.Overlays = nil
-	}
-	if !reflect.DeepEqual(got.Overlays, want.Overlays) {
-		return fmt.Errorf("%w: metanet.overlays is %v, the bindings say %v", ErrDisagrees, got.Overlays, want.Overlays)
-	}
-	if !reflect.DeepEqual(got.Trust, want.Trust) {
-		return fmt.Errorf("%w: metanet.trust is %+v, the bindings say %+v", ErrDisagrees, got.Trust, want.Trust)
+	for _, f := range []struct {
+		member string
+		want   any
+	}{{"overlays", wantOverlays}, {"trust", wantTrust}} {
+		got, err := canonical(doc.Metanet[f.member])
+		if err != nil {
+			return fmt.Errorf("%w: metanet.%s: %v", ErrDisagrees, f.member, err)
+		}
+		want := "null"
+		if f.want != nil {
+			b, err := json.Marshal(f.want)
+			if err != nil {
+				return err
+			}
+			if want, err = canonical(b); err != nil {
+				return err
+			}
+		}
+		if got == `{}` && f.member == "overlays" {
+			got = "null"
+		}
+		if got != want {
+			return fmt.Errorf("%w: metanet.%s is %s, the bindings say %s", ErrDisagrees, f.member, got, want)
+		}
 	}
 	return nil
+}
+
+// canonical is a JSON value re-encoded with keys sorted, numbers as
+// written, no space; "null" for none.
+func canonical(raw json.RawMessage) (string, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return "null", nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
 }

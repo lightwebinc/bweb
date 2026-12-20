@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lightwebinc/bweb/manifest"
@@ -15,11 +16,11 @@ import (
 
 const manifestUsage = `bweb manifest: /manifest.json from the domain's bindings (docs/manifest.md)
 
-  bweb manifest write -bindings FILE [-name NAME] [-base FILE] [-out FILE]
+  bweb manifest write -bindings FILE -name NAME [-base FILE] [-out FILE]
         the manifest whose metanet.overlays and metanet.trust are the _overlay and
-        _trust bindings in FILE (texts, or TXT records as bdns prints them); -base
+        _trust TXT records in FILE (as bdns prints them), each at NAME; -base
         keeps another manifest's other members. Store it as the site's manifest.json
-  bweb manifest check -bindings FILE [-name NAME] (-file FILE | -url URL [-pin HASH]...)
+  bweb manifest check -bindings FILE -name NAME (-file FILE | -url URL [-pin HASH]...)
         exit 1 unless the stored or served manifest says what the bindings say`
 
 func manifestCmd(ctx context.Context, args []string, out io.Writer) error {
@@ -39,8 +40,8 @@ func manifestCmd(ctx context.Context, args []string, out io.Writer) error {
 	if err := fs.Parse(args[2:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, manifestUsage)
 	}
-	if *bindings == "" {
-		return errors.New("manifest needs -bindings\n" + manifestUsage)
+	if *bindings == "" || *name == "" {
+		return errors.New("manifest needs -bindings and -name\n" + manifestUsage)
 	}
 	var in io.Reader = os.Stdin
 	if *bindings != "-" {
@@ -70,7 +71,7 @@ func manifestCmd(ctx context.Context, args []string, out io.Writer) error {
 			_, err = out.Write(doc)
 			return err
 		}
-		return os.WriteFile(*outPath, doc, 0o644) //nolint:gosec // a public document
+		return writeAtomic(*outPath, doc)
 	}
 	var stored []byte
 	switch {
@@ -113,4 +114,27 @@ func manifestCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	_, _ = fmt.Fprintln(out, "PASS the manifest says what the bindings say")
 	return nil
+}
+
+// writeAtomic writes b to path whole or not at all: a temporary file in
+// the same directory, mode 0644 (a public document), renamed over path.
+func writeAtomic(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".bweb-manifest-*")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil { //nolint:gosec // a public document
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

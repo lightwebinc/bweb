@@ -13,17 +13,23 @@ so it is proven like any other object (derived configuration, ruled
 | `_trust.<name> TXT "v=trust1 key=<66 hex> name=<5 to 30> note=<5 to 50> [icon=<https URL>]"`, at most one | `metanet.trust` = `{name, note, icon, publicKey}` |
 
 ```bash
-# bindings.txt: the zone's _overlay and _trust TXT records (a rendered zone file), or their texts, one a line
+# bindings.txt: the zone's _overlay and _trust TXT records (a rendered zone file), one a line
 bweb manifest write -bindings bindings.txt -name example.com -base app-manifest.json -out manifest.json
 # store manifest.json in the site's bucket with bstore, as any object
 bweb manifest check -bindings bindings.txt -name example.com -url https://example.com/manifest.json
 ```
 
+`-name` is required. Every `_overlay` and `_trust` line must be a TXT
+record with its owner (absolute, or relative to the apex), standing at
+that name: a bare binding text could be any domain's, so it is refused.
+
 `write` replaces `metanet.overlays` and `metanet.trust` and keeps every
 other member of `-base` (a web app manifest's `name`, `icons` and the
-rest). Its output is canonical: one set of bindings over one base gives one
-file, byte for byte. `check` exits 1 unless the stored or served file's
-`metanet.overlays` and `metanet.trust` are exactly what the bindings say;
+rest, numbers as written). Its output is canonical: one set of bindings
+over one base gives one file, byte for byte, and `-out` replaces the file
+whole (a temporary file renamed over it). `check` exits 1 unless the stored or served file's
+`metanet.overlays` and `metanet.trust` are exactly what the bindings say,
+compared as canonical JSON (an extra key or an empty `icon` disagrees);
 `-pin` holds the server's TLS key to the host record's. The loopback
 checker's `/v1/observe` answers the manifest's bytes as a node would serve
 them, so bdns's plan and prober make the same comparison.
