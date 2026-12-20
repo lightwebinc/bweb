@@ -56,8 +56,47 @@ type Server struct {
 	// TermsPath): the node advertises, and is paid by races.
 	Host     http.Handler
 	failures oncePerSecond
+	gates    gateThrottle
 	// Metrics, when set, counts every answer.
 	Metrics *Metrics
+}
+
+// gateThrottle bounds the gate's yes answers: each is a certificate the
+// front may try to obtain, and a site's names are its own claim (a watched
+// record's names are not proven to be the owner's). At most gatePerName
+// yes answers a name and gatePerSite a site in each gateWindow; past them
+// the gate answers 429 until the window turns. At most gateKeys names and
+// sites are counted in a window; past that a new one is refused too.
+type gateThrottle struct {
+	mu    sync.Mutex
+	start time.Time
+	n     map[string]int
+}
+
+const (
+	gateWindow  = time.Hour
+	gatePerName = 4
+	gatePerSite = 40
+	gateKeys    = 1 << 14
+)
+
+// allow counts a yes answer for name of site, or reports that it is over.
+func (g *gateThrottle) allow(now time.Time, name, site string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.n == nil || now.Sub(g.start) >= gateWindow {
+		g.start, g.n = now, map[string]int{}
+	}
+	kn, ks := "n:"+name, "s:"+site
+	if g.n[kn] >= gatePerName || g.n[ks] >= gatePerSite {
+		return false
+	}
+	if len(g.n)+2 > gateKeys && (g.n[kn] == 0 || g.n[ks] == 0) {
+		return false
+	}
+	g.n[kn]++
+	g.n[ks]++
+	return true
 }
 
 // oncePerSecond counts events and lets one a second be reported.
@@ -519,7 +558,7 @@ func hexRoot(s string) bool {
 // gate answers the fixed front's question: may it ask for a certificate for
 // this name? 200 only when the name is one of a public site this node
 // serves and neither the name, the site nor its owner is denied; 403
-// otherwise. Only the front on this host asks: a request that came through
+// otherwise, and 429 past the throttle (gateThrottle). Only the front on this host asks: a request that came through
 // a proxy (it carries X-Forwarded-For or Forwarded) or from an address that
 // is not loopback is answered 404, as a path with no site, so the gate
 // tells no reader which names this node serves.
@@ -536,8 +575,8 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	name := strings.ToLower(strings.TrimSuffix(r.URL.Query().Get("domain"), "."))
-	if !siterec.ValidHost(name) {
+	name, ascii := siterec.FoldName(r.URL.Query().Get("domain"))
+	if !ascii || !siterec.ValidHost(name) {
 		http.Error(w, "not a host name", http.StatusForbidden)
 		return
 	}
@@ -549,6 +588,10 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request) {
 	s.refreshDeny()
 	if by := refuses(s.deny, site, name); by != "" {
 		http.Error(w, "denied by "+by, http.StatusForbidden)
+		return
+	}
+	if !s.gates.allow(time.Now(), name, site.ID) {
+		http.Error(w, "too many certificate asks for this name or site; try later", http.StatusTooManyRequests)
 		return
 	}
 	_, _ = io.WriteString(w, "ok\n")

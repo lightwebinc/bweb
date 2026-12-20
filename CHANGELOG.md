@@ -24,13 +24,15 @@ until 1.0, a minor release may change the configuration.
   the release, with nothing in them about any one site, and a short
   operator include. Caddy asks `bweb`'s new gate,
   `GET /.well-known/bweb/gate?domain=`, before it obtains a certificate
-  (loopback only, 404 through a proxy); P-384 keys kept across renewals.
+  (loopback only, 404 through a proxy, at most 4 yes answers a name and
+  40 a site an hour, then 429); NGINX reads a certificate path only for a
+  TLS name of lower-case labels; P-384 keys kept across renewals.
   `bweb front digest`, `print`, `names` and `check` (the same requests
   through the front and straight to `bweb`, compared, with a node_exporter
   textfile). Digests: Caddyfile
   `8844e186ac6d3811f8051e9388b731e285c9d9e3a85310d055cf86bd102d877a`,
   nginx.conf
-  `9f3981c0845588af20b485a2b36092ffb8215345f8216882af16f75baf8fca65`.
+  `4e0c53fd781fd7bfe1fa992bcbcabc6d62ba7f8f8c1e6f14cdc0a48ef823bf78`.
 
 ### Removed
 
