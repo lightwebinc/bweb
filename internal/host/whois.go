@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -45,11 +44,15 @@ type Whois struct {
 	Seq    uint64   `json:"seq,omitempty"`
 	Token  string   `json:"token,omitempty"`
 	// Named says whether the site's record names the URL's host.
-	Named   bool          `json:"named"`
-	Races   []WhoisRace   `json:"races,omitempty"`
-	Servers []WhoisServer `json:"servers,omitempty"`
-	Deny    []string      `json:"deny"`
-	Notes   []string      `json:"notes,omitempty"`
+	Named bool `json:"named"`
+	// NameHashes is how many names a version 2 record holds by hash
+	// alone: Hosts is then empty, and Named still says whether the URL's
+	// host is among them.
+	NameHashes int           `json:"name_hashes,omitempty"`
+	Races      []WhoisRace   `json:"races,omitempty"`
+	Servers    []WhoisServer `json:"servers,omitempty"`
+	Deny       []string      `json:"deny"`
+	Notes      []string      `json:"notes,omitempty"`
 }
 
 // WhoisRace is an open race for the site: its terms and hosting output.
@@ -145,7 +148,7 @@ func (w *Whois) fromEngine(ctx context.Context, engine string) {
 				continue
 			}
 			rec, _, err := siterec.ReadSite(tx)
-			if err != nil || !whole(rec) || !slices.Contains(rec.Hosts, w.Host) {
+			if err != nil || !whole(rec) || !rec.Answers(w.Host) {
 				continue
 			}
 			if best == nil || rec.Seq > best.Seq {
@@ -179,7 +182,8 @@ func (w *Whois) fromEngine(ctx context.Context, engine string) {
 		return
 	}
 	w.Owner, w.Bucket, w.Hosts, w.Seq = hex.EncodeToString(newest.Owner), newest.Bucket, newest.Hosts, newest.Seq
-	w.Named = slices.Contains(newest.Hosts, w.Host)
+	w.Named = newest.Answers(w.Host)
+	w.NameHashes = len(newest.Names)
 	for _, o := range ask(map[string]string{"kind": "terms", "site": w.Site}) {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
 		if err != nil {

@@ -179,6 +179,7 @@ bweb site mint -config bweb.json -bucket docs_kqjfmxqhtp -bucket-id 5f... \
 | `-error` | none | the key of the document served with a `404` |
 | `-public` | `true` | whether the site is served |
 | `-headers` | none | a JSON file of header rules |
+| `-redirects` | none | a JSON file of redirect rules |
 
 A rules file:
 
@@ -186,6 +187,27 @@ A rules file:
 [
   {"prefix": "/assets/", "set": {"Cache-Control": "public, max-age=31536000, immutable"}},
   {"suffix": ".html", "set": {"Cache-Control": "no-cache"}}
+]
+```
+
+The record holds each name as a hash under the site's id, not the name
+itself, so the site's public topic does not list the domains it answers to
+([spec.md](spec.md) section 2.1). Your own `sites.json` keeps the names.
+The hash is salted with the site's id, which is public: it keeps your
+names from a casual reader, but anyone who guesses a name can confirm it.
+Do not count on it to keep a name secret.
+
+A redirects file sends a second name to the first and a moved page to its
+new place. The first matching rule answers; a prefix ending in `/` matches
+the paths below it, and the rest of the path is added to a target ending
+in `/`. A prefix or target may not hold a backslash. Status is 301, 302,
+307 or 308; `name` (optional) must be one of
+`-hosts`:
+
+```json
+[
+  {"name": "www.docs.example.com", "prefix": "/", "target": "https://docs.example.com/", "status": 301},
+  {"prefix": "/old-guide/", "target": "/guide/", "status": 308}
 ]
 ```
 
@@ -245,8 +267,8 @@ bweb site update -config bweb.json -site <id> -hosts docs.example.com,docs.examp
 bweb site update -config bweb.json -site <id> -headers rules.json
 ```
 
-A setting not given keeps its value. `-hosts` and `-headers` replace the
-whole list. A site keeps its bucket: `-bucket` and `-bucket-id` are refused
+A setting not given keeps its value. `-hosts`, `-headers` and
+`-redirects` replace the whole list. A site keeps its bucket: `-bucket` and `-bucket-id` are refused
 here, and another bucket is another site. An update mints one transaction
 and waits for its block.
 
@@ -282,6 +304,7 @@ sha256sum site/index.html
 bweb whois https://docs.example.com/index.html
 bweb whois -engine https://overlay-1.example.net https://docs.example.com/index.html
 bweb whois -json https://docs.example.com/index.html
+bweb whois -pin <64 hex> https://docs.example.com/index.html   # the TLS key must be pinned, no authority trusted
 ```
 
 Without an engine it prints the `status`, the `site`, the object's `sha256`

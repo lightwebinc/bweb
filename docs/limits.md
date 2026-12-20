@@ -30,6 +30,7 @@ The last column names where the code holds the number.
 | Index document | an object key with no `/` | record | `siterec` (`index`) |
 | An object key (the error document) | 1 to 1,024 bytes, one line, no leading `/`, no empty, `.` or `..` segment | record | `siterec.ValidKey` |
 | Header rules of a site | at most 32 | record | `siterec.MaxRules` |
+| Redirect rules of a site (version 2) | at most 32; prefix and target at most 1,024 bytes each | record | `siterec.MaxRedirects` |
 | Headers one rule sets | 1 to 8 | record | `siterec.MaxRuleSets` |
 | A rule's prefix, a rule's suffix | at most 1,024 bytes each; a prefix is empty or starts with `/` | record | `siterec/site.go` |
 | A header value | at most 1,024 bytes, no CR, LF or NUL | record | `siterec.MaxHeader` |

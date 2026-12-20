@@ -52,7 +52,7 @@ as two processes.
 | `check.token_file` | no | none | a file holding a bearer token. Set, every request must carry `Authorization: Bearer <token>`, or is answered `401` |
 | `check.network`, `check.headers` | yes, one | | the header source every proof is checked against, as the host block's keys: `headers` empty is `woc:<network>`; a regtest chain names `headers` |
 | `check.cache_seconds` | no | 60 | how long a verdict stands, 1 to 60 |
-| `check.max_checks` | no | 8 | challenges run at once, 1 to 256. A request past it waits for a slot |
+| `check.max_checks` | no | 8 | challenges and TLS key checks run at once, 1 to 256. A request past it waits for a slot |
 | `check.max_addrs` | no | 16 | addresses one `/v1/check` may name, 1 to 256; more is `400`. Part of the contract: a renderer splits its question into requests of at most 16, so keep it at 16 or above |
 | `check.max_servers` | no | 64 | entries one `/v1/advertised` challenges, 1 to 1,024. Entries past it are listed failed, unchallenged |
 | `check.samples` | no | 3 | reads in one challenge, 1 to 64. With 3 or more, one is the directory path and one an absent key |
@@ -74,7 +74,7 @@ GET /v1/advertised?site=<64 hex>[&fresh=1]
 
 | Endpoint | Challenges |
 | --- | --- |
-| `/v1/check` | each address named, exactly, at `http://<addr>:<port>` with the site's first host name in `Host`. An address that is not public is refused unread unless a `check.private` range holds it; inside one, it is dialed as a literal address |
+| `/v1/check` | each address named, exactly, at `http://<addr>:<port>` with the site's first host name in `Host` (a version 2 record names its hosts by hash only: the question then names one, see `name`). An address that is not public is refused unread unless a `check.private` range holds it; inside one, it is dialed as a literal address |
 | `/v1/advertised` | each live advertisement of the site (section 3), at each address its URL resolves to, through a client pinned to that address: it dials only that address, with the challenge client's timeouts and no redirects, and TLS still names the URL's host. An address that is not public is refused unread unless a range allows it. A URL that does not resolve has no entry |
 
 **At most `check.max_addrs` addresses a request** (16 by default). A
@@ -128,6 +128,7 @@ A `200`:
 | `checked` | when the verdict was made, RFC 3339, UTC. A kept verdict keeps its time |
 | `samples`, `passed` | reads made and reads that passed; 0 and 0 for an address refused unread or unjudged |
 | `reason` | why it failed (the first failed read) or was not judged, or empty |
+| `tls` | present only when the question named a `pin`: the SHA-256 of the SubjectPublicKeyInfo the server presented at `tls_port`, 64 hex digits, or `""` when no handshake was made. A caller that named pins reads a passing entry without it as failed (an older checker). `""` on a pass is unproven: the server's TLS key was not seen. A caller treats it as proven only for a server that is not yet an established member |
 
 `/v1/check` lists the addresses in the order named, once each.
 `/v1/advertised` lists them as the race ranks: by the block of each
@@ -142,11 +143,56 @@ no live advertisement answers an empty list.
 | `200` | verdicts, above |
 | `400` | a site that is not 64 lower-case hex digits; no `addr`, one that is not an IP address, or more than `check.max_addrs`; a `port` that is not 1 to 65535; `fresh` other than `1` |
 | `401` | `check.token_file` is set and the request does not carry its token (`Authorization: Bearer <token>`, the scheme's name in any case) |
+| `429` | no `check.token_file` is set and the client's address made more than 120 requests this minute (at most 4,096 addresses are counted a minute; a new one past that is refused too) |
 | `404` | the engine holds no token of the site that proves itself. A token whose proof does not verify against the checker's headers is passed over, as the race passes it over, so a site whose only token does not verify is `404` |
 | `405` | a method other than `GET` |
 | `503` | nothing can be judged: the engine or the header source did not answer, the store did not list the site's bucket, the bucket holds nothing to sample, or the site's topic was asked of the engine less than 30 s ago and its record has not arrived. No verdict is kept. A failure for one address only is an `unjudged` entry in a `200` |
 
 Every error answer is `{"error": "<why>"}`.
+
+### The host name and the TLS key (bdns contract, derived configuration C2)
+
+`/v1/check` takes three more parameters, all optional:
+
+| Parameter | Rule | Effect |
+| --- | --- | --- |
+| `name` | a lower-case DNS name the site's record answers to (a version 1 host, or one whose hash a version 2 record holds) | the challenge sends it in `Host` and TLS names it. Absent: the record's first host name. A version 2 record names its hosts by hash only, so for it `name` is required (`400` without it). A name the record does not answer to is `400` |
+| `tls_port` | 1 to 65,535; default 443 | the port of the TLS key check |
+| `pin` | 64 lower-case hex digits, at most 4, repeatable | for each address, after the challenge, a TLS handshake at `<address>:<tls_port>` with SNI `name`, verifying no chain. A completed handshake whose leaf certificate's SubjectPublicKeyInfo does not hash (SHA-256) to a pin fails the verdict, with a reason starting `tls key`. No handshake (refused, reset, timeout, an alert, no certificate for the name) leaves the challenge's verdict as it is, `tls` `""`, and the reason may note `tls key: no handshake`, only while that server has not shown a listed key: a new member holds no certificate for a front-door name before it is answered. The checker remembers, for each site, address, `tls_port` and set of pins, a completed handshake with a listed key (for 24 hours after the last, at most 16,384 servers). Once it has seen one, no handshake fails the verdict, with a reason starting `tls key: no handshake`. The handshake runs in one of the `check.max_checks` slots. The renderer sends the hashes of the member's host record key 10, the same that it renders as `TLSA 3 1 1` |
+
+A verdict is kept per site, address, port, name and pins.
+
+### `/v1/observe`: what a reader should see
+
+```text
+GET /v1/observe?site=<64 hex>&name=<name>[&path=<p>]...[&fresh=1]
+```
+
+The profile's HTTP part (derived configuration section 8.1), computed by
+this release's own serving code from the site record the checker reads and
+the node's store. It never fetches a server: a prober compares a server's
+answers with it. At most 16 `path`s, each starting with `/`, printable
+ASCII with no space, query or fragment, and a valid request URI (`%`
+starts two hex digits); none is `/` and `/manifest.json`. A body is read
+to 64 KiB and the rest dropped. Token, `fresh`, `no-store`,
+`401`, `404`, `405` and `503` as above; `400` also for a `name` the record
+does not answer to.
+
+```json
+{"site": "5d1c...e6", "name": "docs.example.com", "state": "<txid>.<vout>",
+ "urls": [{"path": "/", "status": 200, "etag": "\"<sha256>\"",
+           "headers": {"cache-control": "no-cache", "content-type": "text/html"}, "location": ""}],
+ "manifest": "<base64 of /manifest.json, or empty>"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `state` | the site token read, `<txid>.<vout>` |
+| `status`, `etag` | the answer's status and `ETag`; a missing key is the site's `404` |
+| `headers` | exactly the headers the record decides that the answer carries: its header rules' names and `Content-Type`, lower case |
+| `location` | a redirect rule's target (version 2 records), else empty |
+| `manifest` | the bytes of `/manifest.json` when it is answered `200` and asked for |
+
 
 ## 3. What the checker trusts
 

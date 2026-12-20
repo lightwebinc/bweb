@@ -63,6 +63,20 @@ const (
 	maxUnknown = 64
 	// resolvers bounds the names one advertised answer resolves at once.
 	resolvers = 8
+	// maxVerdicts bounds the verdicts kept, and maxPinned the servers
+	// remembered as having shown a listed TLS key (pinned): past either,
+	// the expired go first, then one at random.
+	maxVerdicts = 1 << 14
+	maxPinned   = 1 << 14
+	// pinnedFor is how long a server is remembered as having shown a
+	// listed key after it last did.
+	pinnedFor = 24 * time.Hour
+	// rateWindow and ratePerClient bound the requests of one client
+	// address when no token is set; at most maxClients are counted in a
+	// window, and a new one past that is refused.
+	rateWindow    = time.Minute
+	ratePerClient = 120
+	maxClients    = 1 << 12
 )
 
 // Checker answers the checker's two requests. Set the fields, then serve
@@ -111,6 +125,9 @@ type Checker struct {
 	base     context.Context
 	mu       sync.Mutex
 	cache    map[string]verdict
+	pinned   map[string]time.Time
+	rateAt   time.Time
+	rates    map[string]int
 	flights  map[string]*flight
 	sites    map[string]*siteState
 	resolved map[string]resolution
@@ -130,6 +147,10 @@ type Server struct {
 	Samples  int    `json:"samples"`
 	Passed   int    `json:"passed"`
 	Reason   string `json:"reason"`
+	// TLS is the SHA-256 of the SubjectPublicKeyInfo the server presented,
+	// hex, "" when no handshake was made: present exactly when the
+	// question named pins.
+	TLS *string `json:"tls,omitempty"`
 }
 
 // Answer is the body of a 200.
@@ -172,11 +193,12 @@ type siteState struct {
 // prepared is a site's record and its listing, read once and shared by
 // every challenge of the site while it is young.
 type prepared struct {
-	site *siterec.Site
-	at   time.Time
-	ref  *memoRef
-	mu   sync.Mutex
-	chs  map[string]*challenge.Challenge
+	site  *siterec.Site
+	state string // the token read, "<txid>.<vout>"
+	at    time.Time
+	ref   *memoRef
+	mu    sync.Mutex
+	chs   map[string]*challenge.Challenge
 }
 
 // errUnjudged is an answer the checker cannot give: 503.
@@ -235,6 +257,8 @@ func (c *Checker) init() {
 		}
 		c.slots = make(chan struct{}, c.MaxChecks)
 		c.cache = map[string]verdict{}
+		c.pinned = map[string]time.Time{}
+		c.rates = map[string]int{}
 		c.flights = map[string]*flight{}
 		c.sites = map[string]*siteState{}
 		c.resolved = map[string]resolution{}
@@ -270,6 +294,11 @@ func (c *Checker) sweep() {
 	for k, v := range c.cache {
 		if now.Sub(v.at) >= c.CacheTTL {
 			delete(c.cache, k)
+		}
+	}
+	for k, at := range c.pinned {
+		if now.Sub(at) >= pinnedFor {
+			delete(c.pinned, k)
 		}
 	}
 	for k, v := range c.resolved {
@@ -335,6 +364,7 @@ func (c *Checker) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/check", func(w http.ResponseWriter, r *http.Request) { c.serve(w, r, "check", c.check) })
 	mux.HandleFunc("/v1/advertised", func(w http.ResponseWriter, r *http.Request) { c.serve(w, r, "advertised", c.advertised) })
+	mux.HandleFunc("/v1/observe", c.serveObserve)
 	return mux
 }
 
@@ -381,11 +411,28 @@ func bearer(h string) (string, bool) {
 }
 
 func (c *Checker) answer(r *http.Request, do endpoint) (int, any) {
+	return c.answerWith(r, func(ctx context.Context, req *request) (any, error) {
+		servers, err := do(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if servers == nil {
+			servers = []Server{}
+		}
+		return Answer{Site: req.hex, Servers: servers}, nil
+	})
+}
+
+// answerWith is answer for any endpoint: the token, the method, the site
+// id and fresh, then the endpoint's body or the status of its failure.
+func (c *Checker) answerWith(r *http.Request, do func(context.Context, *request) (any, error)) (int, any) {
 	if c.Token != "" {
 		got, ok := bearer(r.Header.Get("Authorization"))
 		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(c.Token)) != 1 {
 			return http.StatusUnauthorized, errBody{"a bearer token is required"}
 		}
+	} else if !c.rateAllow(r.RemoteAddr) {
+		return http.StatusTooManyRequests, errBody{fmt.Sprintf("at most %d requests a minute from one address with no token", ratePerClient)}
 	}
 	if r.Method != http.MethodGet {
 		return http.StatusMethodNotAllowed, errBody{"GET only"}
@@ -405,14 +452,11 @@ func (c *Checker) answer(r *http.Request, do endpoint) (int, any) {
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), req.deadline)
 	defer cancel()
-	servers, err := do(ctx, req)
+	body, err := do(ctx, req)
 	var bad badRequest
 	switch {
 	case err == nil:
-		if servers == nil {
-			servers = []Server{}
-		}
-		return http.StatusOK, Answer{Site: req.hex, Servers: servers}
+		return http.StatusOK, body
 	case errors.As(err, &bad):
 		return http.StatusBadRequest, errBody{err.Error()}
 	case errors.Is(err, errUnknown):
@@ -424,6 +468,27 @@ func (c *Checker) answer(r *http.Request, do endpoint) (int, any) {
 		c.Metrics.unjudged()
 		return http.StatusServiceUnavailable, errBody{err.Error()}
 	}
+}
+
+// rateAllow counts a request from remote (host:port) when the checker has
+// no token: at most ratePerClient a client address each rateWindow.
+func (c *Checker) rateAllow(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	now := c.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now.Sub(c.rateAt) >= rateWindow {
+		c.rateAt, c.rates = now, map[string]int{}
+	}
+	n, seen := c.rates[host]
+	if n >= ratePerClient || !seen && len(c.rates) >= maxClients {
+		return false
+	}
+	c.rates[host] = n + 1
+	return true
 }
 
 func siteID(s string) (id [32]byte, ok bool) {
@@ -446,11 +511,16 @@ func norm(ip net.IP) net.IP {
 	return ip
 }
 
-// check is GET /v1/check: each address named, at the port named.
+// check is GET /v1/check: each address named, at the port named. With
+// pins, each address's TLS key at tls_port is compared with them too.
 func (c *Checker) check(ctx context.Context, req *request) ([]Server, error) {
 	port, err := strconv.Atoi(req.q.Get("port"))
 	if err != nil || port < 1 || port > 65535 {
 		return nil, badRequest("port is a port, 1 to 65535")
+	}
+	q, err := parsePins(req.q)
+	if err != nil {
+		return nil, err
 	}
 	var ips []net.IP
 	seen := map[string]bool{}
@@ -475,6 +545,10 @@ func (c *Checker) check(ctx context.Context, req *request) ([]Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	name, err := q.hostFor(p.site)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Server, len(ips))
 	var wg sync.WaitGroup
 	for i, ip := range ips {
@@ -483,8 +557,12 @@ func (c *Checker) check(ctx context.Context, req *request) ([]Server, error) {
 			defer wg.Done()
 			hp := net.JoinHostPort(ip.String(), strconv.Itoa(port))
 			srv := Server{Address: ip.String(), Port: port, URL: "http://" + hp}
-			out[i] = c.judge(ctx, req, "check "+req.hex+" "+hp, srv, func(ctx context.Context) Server {
-				return c.challenge(ctx, p, srv, ip, "")
+			out[i] = c.judge(ctx, req, "check "+req.hex+" "+hp+" "+name+" "+q.key(), srv, func(ctx context.Context) Server {
+				srv := c.challengeAs(ctx, p, srv, ip, "", name)
+				if len(q.pins) > 0 {
+					srv = c.pinCheck(ctx, srv, ip, name, q, req.hex)
+				}
+				return srv
 			})
 		}()
 	}
@@ -640,7 +718,7 @@ func (c *Checker) judge(ctx context.Context, req *request, key string, srv Serve
 				delete(c.flights, key)
 			}
 			if !f.srv.Unjudged {
-				c.cache[key] = verdict{f.srv, c.Now()}
+				c.keepLocked(key, f.srv)
 			}
 			c.mu.Unlock()
 			close(f.done)
@@ -654,6 +732,26 @@ func (c *Checker) judge(ctx context.Context, req *request, key string, srv Serve
 	case <-ctx.Done():
 		return unjudgedEntry(c, srv, fmt.Sprintf("no verdict within the answer's time: %v", ctx.Err()))
 	}
+}
+
+// keepLocked keeps a verdict: with maxVerdicts kept, the expired go
+// first, then one at random.
+func (c *Checker) keepLocked(key string, srv Server) {
+	now := c.Now()
+	if _, ok := c.cache[key]; !ok && len(c.cache) >= maxVerdicts {
+		for k, v := range c.cache {
+			if now.Sub(v.at) >= c.CacheTTL {
+				delete(c.cache, k)
+			}
+		}
+		for k := range c.cache {
+			if len(c.cache) < maxVerdicts {
+				break
+			}
+			delete(c.cache, k)
+		}
+	}
+	c.cache[key] = verdict{srv, now}
 }
 
 func unjudgedEntry(c *Checker, srv Server, why string) Server {
@@ -679,6 +777,12 @@ func (c *Checker) allowed(ip net.IP) bool {
 // advertised URL to read at ip, or empty to read http://<ip>:<port>
 // itself. What the checker itself could not judge is an unjudged entry.
 func (c *Checker) challenge(ctx context.Context, p *prepared, srv Server, ip net.IP, pin string) Server {
+	return c.challengeAs(ctx, p, srv, ip, pin, "")
+}
+
+// challengeAs is challenge with the host name asked for: name, or the
+// site's first host name when empty.
+func (c *Checker) challengeAs(ctx context.Context, p *prepared, srv Server, ip net.IP, pin, name string) Server {
 	srv.Checked = c.Now().UTC().Format(time.RFC3339)
 	if !c.allowed(ip) {
 		srv.Reason = fmt.Sprintf("the address %s is loopback, private, link-local or reserved, and no range in check.private allows it", ip)
@@ -697,22 +801,19 @@ func (c *Checker) challenge(ctx context.Context, p *prepared, srv Server, ip net
 		// A literal address inside a range the configuration allows.
 		kind, set = "private", func(ch *challenge.Challenge) { ch.Private = true }
 	}
+	if name != "" {
+		inner := set
+		kind += " name " + name
+		set = func(ch *challenge.Challenge) { inner(ch); ch.Host = name }
+	}
 	ch, err := p.challenge(ctx, kind, c.Samples, c.FirstByte, set)
 	if err != nil {
 		c.Metrics.check("unjudged", 0)
 		return unjudgedEntry(c, srv, err.Error())
 	}
-	select {
-	case c.slots <- struct{}{}:
-	default:
-		waited := c.Now()
-		select {
-		case c.slots <- struct{}{}:
-			c.Metrics.slotWait(c.Now().Sub(waited))
-		case <-ctx.Done():
-			c.Metrics.check("unjudged", 0)
-			return unjudgedEntry(c, srv, "no challenge slot came free in time (check.max_checks)")
-		}
+	if !c.takeSlot(ctx) {
+		c.Metrics.check("unjudged", 0)
+		return unjudgedEntry(c, srv, "no challenge slot came free in time (check.max_checks)")
 	}
 	c.Metrics.inFlight(1)
 	start := time.Now()
@@ -739,6 +840,25 @@ func (c *Checker) challenge(ctx context.Context, p *prepared, srv Server, ip net
 	}
 	c.Metrics.check(result, took)
 	return srv
+}
+
+// takeSlot waits for one of the check.max_checks slots every dial of a
+// challenge or a pin check runs in; false when ctx ends first. Free it
+// with <-c.slots.
+func (c *Checker) takeSlot(ctx context.Context) bool {
+	select {
+	case c.slots <- struct{}{}:
+		return true
+	default:
+	}
+	waited := c.Now()
+	select {
+	case c.slots <- struct{}{}:
+		c.Metrics.slotWait(c.Now().Sub(waited))
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // pinnedClient is the challenge's client dialing one address whatever
@@ -774,7 +894,7 @@ func (c *Checker) prepare(ctx context.Context, req *request) (*prepared, error) 
 	if p != nil && !req.fresh && c.Now().Sub(p.at) < c.CacheTTL {
 		return p, nil
 	}
-	rec, err := c.site(ctx, req)
+	rec, state, err := c.siteState(ctx, req)
 	if errors.Is(err, errUnknown) {
 		c.mu.Lock()
 		young := st.stop != nil && c.Now().Sub(st.askedAt) < newAsk
@@ -793,7 +913,7 @@ func (c *Checker) prepare(ctx context.Context, req *request) (*prepared, error) 
 	if c.Ref == nil {
 		return nil, unjudged("no store to read the site's content from")
 	}
-	p = &prepared{site: rec, at: c.Now(), ref: &memoRef{Reference: c.Ref, pages: map[string]memoPage{}},
+	p = &prepared{site: rec, state: state, at: c.Now(), ref: &memoRef{Reference: c.Ref, pages: map[string]memoPage{}},
 		chs: map[string]*challenge.Challenge{}}
 	// The listing is read here, once, for every challenge of the site: a
 	// store that cannot list the site leaves nothing to judge.
@@ -881,25 +1001,24 @@ func (c *Checker) touch(id [32]byte, hexID, bucket string) (*siteState, error) {
 	return st, nil
 }
 
-// site is the site's latest token the engine answers that proves itself:
-// mined under the checker's headers, a site token, of this site. The
-// engine is the node's own, but the checker holds it to the chain as the
-// race does: a token whose proof does not hold is passed over.
-func (c *Checker) site(ctx context.Context, req *request) (*siterec.Site, error) {
+// siteState is the newest site record whose token proves itself, with
+// the token's outpoint, "<txid>.<vout>".
+func (c *Checker) siteState(ctx context.Context, req *request) (*siterec.Site, string, error) {
 	outs, err := c.Lookup(ctx, map[string]string{"kind": "site", "site": req.hex})
 	if err != nil {
-		return nil, unjudged("the engine, asked for the site's record: %v", err)
+		return nil, "", unjudged("the engine, asked for the site's record: %v", err)
 	}
 	vctx, cancel := context.WithTimeout(ctx, verifyWithin)
 	defer cancel()
 	var best *siterec.Site
+	state := ""
 	for _, o := range outs {
 		tx, err := transaction.NewTransactionFromBEEF(o.Beef)
 		if err != nil {
 			continue
 		}
 		if ok, err := chaintoken.MinedCheck(vctx, tx, c.Headers); err != nil {
-			return nil, unjudged("the headers, asked about site token %s: %v", tx.TxID(), err)
+			return nil, "", unjudged("the headers, asked about site token %s: %v", tx.TxID(), err)
 		} else if !ok {
 			c.Logf("bweb check: site %s: token %s has no proof that holds; passed over", req.hex, tx.TxID())
 			continue
@@ -909,13 +1028,13 @@ func (c *Checker) site(ctx context.Context, req *request) (*siterec.Site, error)
 			continue
 		}
 		if best == nil || rec.Seq > best.Seq {
-			best = rec
+			best, state = rec, fmt.Sprintf("%s.%d", tx.TxID(), vout)
 		}
 	}
 	if best == nil {
-		return nil, errUnknown
+		return nil, "", errUnknown
 	}
-	return best, nil
+	return best, state, nil
 }
 
 // seenAd is an advertisement that proved itself, with its block and txid.

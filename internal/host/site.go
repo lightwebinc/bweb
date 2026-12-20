@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -52,8 +53,9 @@ const chainOutputSats = 1000
 // names the output).
 func recordBytes(s *Settings) int {
 	n := 300 + len(s.Bucket) + len(s.Index) + len(s.Error)
-	for _, h := range s.Hosts {
-		n += len(h) + 4
+	n += 36 * len(s.Hosts)
+	for _, r := range s.Redirects {
+		n += 48 + len(r.Prefix) + len(r.Target)
 	}
 	for _, r := range s.Headers {
 		n += len(r.Prefix) + len(r.Suffix) + 8
@@ -82,6 +84,18 @@ type Settings struct {
 	Error    string           `json:"error,omitempty"`
 	Public   bool             `json:"public"`
 	Headers  []web.HeaderRule `json:"headers,omitempty"`
+	// Redirects are the site's redirect rules, in order (docs/spec.md
+	// section 2.1). The record carries a rule's name as its hash.
+	Redirects []Redirect `json:"redirects,omitempty"`
+}
+
+// Redirect is one redirect rule as its owner gives it: a name the site
+// answers to, or "" for any, a path prefix, a target and a status.
+type Redirect struct {
+	Name   string `json:"name,omitempty"`
+	Prefix string `json:"prefix"`
+	Target string `json:"target"`
+	Status int    `json:"status"`
 }
 
 // SiteState is one site's chain as its owner holds it.
@@ -212,10 +226,29 @@ func (p *Publisher) record(site string, s *Settings, st *SiteState, seq uint64, 
 	if err != nil {
 		return nil, err
 	}
+	// Version 2: the record holds each name as its hash under the site id,
+	// so a site's topic does not list the domains it answers to.
 	rec := &siterec.Site{Site: [32]byte(id), Bucket: s.Bucket, Owner: owner, BucketID: [32]byte(bid), Seq: seq,
-		Hosts: append([]string(nil), s.Hosts...), Index: s.Index, Error: s.Error, Public: s.Public,
+		Version: 2, Index: s.Index, Error: s.Error, Public: s.Public,
 		Created: uint64(p.Now().Unix()), OriginTxid: tree, OriginVout: 0} //nolint:gosec // a clock after 1970
-	sort.Strings(rec.Hosts)
+	for _, h := range s.Hosts {
+		if !siterec.ValidHost(h) {
+			return nil, fmt.Errorf("%w: %q", siterec.ErrHost, h)
+		}
+		rec.Names = append(rec.Names, siterec.NameHash(rec.Site, h))
+	}
+	sort.Slice(rec.Names, func(i, j int) bool { return bytes.Compare(rec.Names[i][:], rec.Names[j][:]) < 0 })
+	for _, r := range s.Redirects {
+		red := siterec.Redirect{Prefix: r.Prefix, Target: r.Target, Status: r.Status}
+		if r.Name != "" {
+			if !slices.Contains(s.Hosts, r.Name) {
+				return nil, fmt.Errorf("redirect rule for %s: the site does not answer to that name", r.Name)
+			}
+			n := siterec.NameHash(rec.Site, r.Name)
+			red.Name = &n
+		}
+		rec.Redirects = append(rec.Redirects, red)
+	}
 	if prev != nil {
 		if rec.Prev, err = chainHash(prev.Txid); err != nil {
 			return nil, err

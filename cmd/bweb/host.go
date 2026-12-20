@@ -25,10 +25,17 @@ bweb site ...                     mint and update a site's record (bweb site hel
 bweb race ...                     open, run and settle a site's hosting race (bweb race help)
 bweb check -config FILE           the loopback checker a renderer on this node asks (docs/check.md)
 bweb abuse ...                    reports and the operator's desk (bweb abuse help)
-bweb whois [-engine URL] [-json] URL
+bweb whois [-engine URL] [-json] [-pin HASH]... URL
                                   what is known of a URL a node serves: the site, the object's
                                   hash and root, and with an engine the site's owner, bucket,
-                                  races and servers, and the deny entries that refuse it
+                                  races and servers, and the deny entries that refuse it;
+                                  -pin trusts no authority: the server's TLS key must hash
+                                  to a pin (the bdns host record's key 10, TLSA 3 1 1)
+bweb manifest write|check          /manifest.json from the domain's _overlay and _trust
+                                  bindings, and a check of a stored or served one
+bweb front digest|print|names|check
+                                  the fixed front: its files' digests, the files, the names
+                                  to certify, and a check of a front against bweb (docs/front.md)
 
 ` + leaseUsage
 
@@ -85,7 +92,7 @@ func leaseFlags(fs *flag.FlagSet) func(*web.HostConfig) {
 }
 
 // hostCommands are the commands other than serving.
-var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "race": true, "check": true, "abuse": true, "whois": true, "help": true, "version": true}
+var hostCommands = map[string]bool{"init": true, "address": true, "fund": true, "site": true, "race": true, "check": true, "abuse": true, "whois": true, "front": true, "manifest": true, "help": true, "version": true}
 
 // hostCmd runs one of hostCommands.
 func hostCmd(ctx context.Context, args []string, out io.Writer) error {
@@ -106,6 +113,10 @@ func hostCmd(ctx context.Context, args []string, out io.Writer) error {
 		return abuseCmd(ctx, args, out)
 	case "whois":
 		return whoisCmd(ctx, args, out)
+	case "front":
+		return frontCmd(ctx, args, out)
+	case "manifest":
+		return manifestCmd(ctx, args, out)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

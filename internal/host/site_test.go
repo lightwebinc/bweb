@@ -83,7 +83,7 @@ func TestSiteMintAndUpdate(t *testing.T) {
 		t.Fatalf("after mint: %+v", st)
 	}
 	rec := r.tokenAt(site)
-	if rec.Seq != 0 || rec.Bucket != "docs_kqjfmxqhtp" || strings.Join(rec.Hosts, ",") != "docs.example.com,www.example.com" || rec.Index != "index.html" ||
+	if rec.Seq != 0 || rec.Bucket != "docs_kqjfmxqhtp" || rec.Version != 2 || len(rec.Hosts) != 0 || len(rec.Names) != 2 || !rec.Answers("docs.example.com") || !rec.Answers("www.example.com") || rec.Index != "index.html" ||
 		rec.Error != "404.html" || !rec.Public || len(rec.Headers) != 1 || len(rec.Headers[0].Set) != 2 || rec.Headers[0].Set[0].Name != "Cache-Control" {
 		t.Fatalf("the first token says %+v", rec)
 	}
@@ -106,7 +106,7 @@ func TestSiteMintAndUpdate(t *testing.T) {
 	}
 	rec = r.tokenAt(site)
 	prev, _ := chainHash(st.Parent.Txid)
-	if rec.Seq != 1 || rec.Prev != prev || strings.Join(rec.Hosts, ",") != "docs.example.org" || rec.Index != "start.html" || rec.Public {
+	if rec.Seq != 1 || rec.Prev != prev || len(rec.Names) != 1 || !rec.Answers("docs.example.org") || rec.Index != "start.html" || rec.Public {
 		t.Fatalf("the second token says %+v", rec)
 	}
 	if got := r.eng.kinds; len(got) != 2 || got[0] != siterec.KindSite || got[1] != siterec.KindSite {

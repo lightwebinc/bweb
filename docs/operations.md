@@ -80,7 +80,7 @@ Releases are named `vX.Y.Z`; set `V` to the one you install.
 ### Binary and systemd
 
 ```bash
-V=0.19.0
+V=0.20.0
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/bweb_${V}_linux_amd64.tar.gz
 curl -fsSLO https://github.com/lightwebinc/bweb/releases/download/v$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
@@ -147,27 +147,26 @@ its metrics say when requests wait for one.
 
 ## 3. The front server
 
-`bweb` adds no TLS, caching or compression. The front server does, and passes
-the `Host` header through unchanged.
+`bweb` adds no TLS or compression. The front server does, from **one fixed
+file for each release** with nothing in it about any one site:
+[front.md](front.md). Caddy first (certificates on demand through `bweb`'s
+gate), NGINX second (certificates the operator's ACME client keeps for
+`bweb front names`). The operator's own settings (addresses, certificate
+authority and account, logs) are a short include beside it.
 
-| Front | Example |
-| --- | --- |
-| Caddy | [examples/caddy/Caddyfile](../examples/caddy/Caddyfile): automatic TLS, compression, health checks |
-| NGINX | [examples/nginx/bweb.conf](../examples/nginx/bweb.conf): TLS, HTTP/3, a cache keyed on `Host` and path, `ETag` revalidation |
+```bash
+bweb front print caddy > /etc/caddy/Caddyfile
+bweb front digest                 # compare with the release notes
+bweb front check -name www.example.com -dial 192.0.2.10
+```
 
-A cache in front is safe: every object's `ETag` is its content hash, so a
-revalidation is exact, and a new site version is a new hash.
+`bweb front check` is the checks this section used to list, as one
+command: through the front and straight to `bweb`, compared. Run it from a
+timer with `-textfile` and alert on `bweb_front_check_differences > 0`.
 
-Both examples were run in front of a node with a certificate for the sites'
-names and checked against the same requests sent straight to `bweb`: the
-certificate, TLS 1.3 and 1.2, HTTP/1.1 and HTTP/2, a site chosen by name,
-the `404` page, `ETag` and `304`, ranges, `HEAD`, a 16 MiB object whole,
-compression, the site's header rules, a refused `POST`, the NGINX cache
-and the redirect to `https`. The same checks pass over HTTP/3 through
-both (Caddy serves it by default; the NGINX example turns it on). A front on the node's
-own host shares its CPU: through Caddy the node above served 17,200 small
-answers a second against 29,300 plain, and 990 MB/s against 1,230 for
-1 MiB objects.
+Through Caddy a node served 17,200 small answers a second against 29,300
+plain, and 990 MB/s against 1,230 for 1 MiB objects (the per-site example
+it replaces, same work per answer).
 
 Health: `GET /.well-known/bweb/health` answers `200` on any host name. It says
 `bweb` answers, not that its gateway or a site is whole; to check a site, read a
@@ -184,6 +183,12 @@ A name can also come from a [bdns](https://github.com/lightwebinc/bdns)
 zone: the zone's owner binds the name to the site, and each renderer
 answers it only with servers that pass the checker on its own node
 ([the checker](#the-checker), [check.md](check.md)).
+
+A site's record may redirect a path to an `https` URL on any host: the
+site's owner decides it, as a link on the site would. The node checks the
+`Location` it writes (a path stays on the site; no `//` or `/\` start;
+the added part of the path stays percent-encoded), not where a target
+points.
 
 ## 5. The deny list
 

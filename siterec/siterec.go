@@ -25,6 +25,7 @@ import (
 // The records' magics: four bytes, the last the version.
 var (
 	MagicSite          = []byte("bws\x01")
+	MagicSite2         = []byte("bws\x02") // the site record's version 2: name hashes, redirect rules
 	MagicTerms         = []byte("bwt\x01")
 	MagicAdvertisement = []byte("bwa\x01")
 	MagicOutcome       = []byte("bwo\x01")
@@ -32,13 +33,14 @@ var (
 
 // Bounds on what a record carries.
 const (
-	MaxRecord   = 16 << 10 // any record, encoded
-	MaxHosts    = 16       // host names a site answers to
-	MaxRules    = 32       // header rules a site sets
-	MaxRuleSets = 8        // headers one rule sets
-	MaxURL      = 512
-	MaxHeader   = 1024 // a header rule's value
-	MaxSafe     = 1<<53 - 1
+	MaxRecord    = 16 << 10 // any record, encoded
+	MaxHosts     = 16       // host names a site answers to
+	MaxRules     = 32       // header rules a site sets
+	MaxRuleSets  = 8        // headers one rule sets
+	MaxRedirects = 32       // redirect rules a site sets
+	MaxURL       = 512
+	MaxHeader    = 1024 // a header rule's value
+	MaxSafe      = 1<<53 - 1
 )
 
 // Refusals beyond bcommon's record ones. Reason gives each a fixed label.
@@ -54,6 +56,8 @@ var (
 	ErrURL      = errors.New("siterec: not an http or https URL")
 	ErrLocation = errors.New("siterec: not an IATA Location, ISO 3166 country or subdivision")
 	ErrCount    = errors.New("siterec: more samples passed than were taken")
+	ErrRedirect = errors.New("siterec: a redirect rule is malformed")
+	ErrVersion  = errors.New("siterec: a site record's fields do not match its version")
 )
 
 // reasons labels this package's refusals, in the order Reason tries them.
@@ -63,7 +67,7 @@ var reasons = []struct {
 }{
 	{ErrHost, "host"}, {ErrHosts, "hosts"}, {ErrIndex, "index"}, {ErrKey, "key"},
 	{ErrRule, "rule"}, {ErrBucket, "bucket"}, {ErrOwner, "owner"}, {ErrRace, "race"},
-	{ErrURL, "url"}, {ErrLocation, "location"}, {ErrCount, "count"},
+	{ErrURL, "url"}, {ErrLocation, "location"}, {ErrCount, "count"}, {ErrRedirect, "redirect"}, {ErrVersion, "version"},
 	{ErrShape, "shape"}, {ErrBEEF, "beef"}, {ErrMineable, "mineable"}, {ErrUnlock, "unlock"}, {ErrLock, "lock"},
 	{ErrFieldSig, "signature"}, {ErrFunding, "funding"}, {ErrUnmined, "unmined"}, {ErrTokenInput, "token-input"},
 	{ErrSiteID, "site-id"}, {ErrSite, "site"}, {ErrHosting, "hosting"}, {ErrTooMany, "too-many"},

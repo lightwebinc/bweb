@@ -3,6 +3,71 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.20.0 - 2026-12-20
+
+### Changed
+
+- The site record's version 2 (`bws` 0x02, `docs/spec.md` section 2.1):
+  the record holds each name as `SHA-256("bweb site name v1" || site ||
+  name)` in place of the name, and carries redirect rules (a name or any,
+  a path prefix, a target, 301/302/307/308). `bweb site mint` and `update`
+  write version 2; `-redirects FILE` sets the rules. Nodes read both
+  versions; a version 1 token never follows a version 2 one.
+- A redirect's added path is taken from the request path as sent and
+  percent-encoded; a backslash in a prefix, a target or the added path is
+  refused, and a path `Location` never starts with `//` or `/\`.
+- Names are folded ASCII only (any other byte matches no site), lower
+  case, one trailing dot off. A node keeps what each name it is asked for
+  resolved to, per load of its sites, so a name asked again costs no hash.
+- The fixed front (`docs/front.md`): one Caddy file and one NGINX file for
+  the release, with nothing in them about any one site, and a short
+  operator include. Caddy asks `bweb`'s new gate,
+  `GET /.well-known/bweb/gate?domain=`, before it obtains a certificate
+  (loopback only, 404 through a proxy, at most 4 yes answers a name and
+  40 a site an hour, then 429); NGINX reads a certificate path only for a
+  TLS name of lower-case labels; P-384 keys kept across renewals.
+  `bweb front digest`, `print`, `names` and `check` (the same requests
+  through the front and straight to `bweb`, compared, with a node_exporter
+  textfile). Digests: Caddyfile
+  `8844e186ac6d3811f8051e9388b731e285c9d9e3a85310d055cf86bd102d877a`,
+  nginx.conf
+  `4e0c53fd781fd7bfe1fa992bcbcabc6d62ba7f8f8c1e6f14cdc0a48ef823bf78`.
+- The loopback checker (`bweb check`, bdns's contract): `/v1/check` takes
+  `name`, `tls_port` and up to four `pin`s; with pins each address's TLS
+  key is compared with them and the verdict carries `tls`, the hash
+  presented. New `/v1/observe`: what a reader should observe for a site at
+  a name (status, `ETag`, the record's headers, redirect, the manifest),
+  computed from the record and the store. No handshake keeps the
+  challenge's verdict (`tls` `""`) only for a server not yet seen with a
+  listed key; after one, it fails. TLS checks run in the challenge slots;
+  verdicts kept are bounded; with no token, a client address is limited
+  to 120 requests a minute (`429`).
+- `bweb whois -pin HASH`: trust no certificate authority; the server's TLS
+  key must hash to a pin.
+- `bweb manifest write` and `check` (`docs/manifest.md`): `/manifest.json`
+  written from the zone's `_overlay` and `_trust` bindings (bcommon
+  `binding`), stored as an ordinary object, and held to the bindings.
+  `-name` is required, and every binding line must be a TXT record whose
+  owner stands at that name; `write -out` replaces its file whole; `check`
+  compares `metanet.overlays` and `metanet.trust` as canonical JSON.
+- Pins bcommon v0.59.0 (package `binding`) and go-sdk v1.7.12.
+
+### Removed
+
+- `examples/caddy` and `examples/nginx`, the per-site front examples: the
+  fixed front replaces them. The NGINX front has no cache (a cache answered
+  ranges and conditional requests for objects it would not keep with a
+  whole 200).
+
+### Upgrade
+
+- A front from the old examples keeps working. To move to the fixed one,
+  install `bweb front print caddy`, write the operator part, and run
+  `bweb front check`.
+- A node before this release refuses a version 2 token (`magic`) and keeps
+  answering the site's last version 1 token. Upgrade the nodes that serve a
+  site before its owner publishes with this release.
+
 ## 0.19.1 - 2026-12-19
 
 ### Changed

@@ -1,0 +1,12 @@
+# The operator's part of bweb's fixed front: Caddy global options, imported
+# by the fixed Caddyfile from /etc/bweb/front/operator.caddy. Only what is
+# the operator's own goes here. The certificate authority and the account
+# must be those of this host's bdns host record (keys 5 and 6), or the
+# zone's CAA set refuses the certificate.
+email hostmaster@example.com
+acme_ca https://acme-v02.api.letsencrypt.org/directory
+default_bind 192.0.2.10 2001:db8::10
+storage file_system /var/lib/caddy
+log {
+	output file /var/log/caddy/bweb-front.log
+}

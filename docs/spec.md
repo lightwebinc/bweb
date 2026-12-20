@@ -27,7 +27,7 @@ whatever the decoder accepts re-encodes to the same bytes.
 
 | Record | Magic | Carried as | Signed by |
 | --- | --- | --- | --- |
-| Site | `bws` 0x01 | a mined chain token | the bucket's owner |
+| Site | `bws` 0x01, `bws` 0x02 (section 2.1) | a mined chain token | the bucket's owner |
 | Hosting terms | `bwt` 0x01 | a mined record beside its hosting output | the publisher (the bucket's owner) |
 | Serving advertisement | `bwa` 0x01 | a mined PushDrop | the host |
 | Outcome | `bwo` 0x01 | an unmined carrier | whoever ran the challenge |
@@ -78,6 +78,63 @@ rule that sets it wins.
 
 The next token of a site keeps keys 1 to 4 and 13 and has `seq` one more. The token
 transaction spends the previous one, as a bstore bucket token does.
+
+### 2.1 Version 2: name hashes and redirect rules
+
+A site record of version 2 (magic `bws` 0x02) does not list its names, and
+carries the site's redirects. It is the version the publisher writes from
+bweb 0.20.0. Keys 1 to 6 and 8 to 13 are version 1's; key 7 and key 14
+differ:
+
+| Key | Name | Type | Rule |
+| --- | --- | --- | --- |
+| 7 | names | array of 32-byte strings | 1 to 16 name hashes, distinct, ascending |
+| 14 | redirects | array | up to 32 rules, each `[name, prefix, target, status]`, in order |
+
+**A name hash** is `SHA-256("bweb site name v1" || site || name)`: `site`
+the record's 32-byte identifier, `name` the host name in lower case with
+no trailing dot (version 1's host rule). A node folds a request's `Host`
+the same way (ASCII only: a name with any other byte matches no site;
+ASCII letters to lower case; at most one trailing dot off) and matches it
+by hashing it under each site it holds, once a name for each table of
+sites it loads. The salt is the site id, which is public: the list hides
+the names from a casual reader of the topic, and a guess for one site is
+no guess for another, but anyone can confirm a name they guess. It is not
+secrecy. Vector: site bytes 0x00 to 0x1f, name
+`www.example.com`, hash
+`c6d42d16f20653ed0386e2ecf83e903d334b31af2b08d946a3fba0c38cd9710f`.
+
+**A redirect rule:** `name` is an empty byte string (any name) or the
+32-byte hash of one name the site answers to; `prefix` starts with `/`;
+`target` is a path starting with `/` (never `//`) or an `https` URL to a
+host name with no user, query or fragment; each of prefix and target is at
+most 1,024 bytes of printable ASCII with no space and no backslash;
+`status` is 301, 302,
+307 or 308. A rule matches a request whose name it names (or any) and
+whose path, with its leading `/`, equals `prefix`, or lies below it when
+`prefix` ends in `/`. The first matching rule answers, before the store is
+read: `Location` is `target`, and when both `prefix` and `target` end in
+`/`, the rest of the path below `prefix` is added: taken from the path
+as sent, still percent-encoded, with any byte outside the URL path
+characters encoded again; a rest holding a backslash (raw or `%5C`)
+matches no rule. A `Location` that is a path starts with `/` and never
+with `//` or `/\`, so no browser reads it as another host. The request's
+query is not carried. A target may be an `https` URL to any host: a site
+owner can send readers anywhere, as a link on the site can. Redirect rules are under the site's key alone, as the rest of
+the record is: a redirect is content.
+
+**Versions in one chain.** A version 2 token may follow a version 1 token;
+a version 1 token never follows a version 2 one (admission label `site`).
+A record with version 2's fields under version 1's magic, or the reverse,
+is not written (`version`).
+
+**A node that does not know version 2** (bweb before 0.20.0) refuses its
+token at admission with the label `magic`, as any record of an unknown
+magic. It never reads the new fields as version 1 keys, so it never serves
+the site under rules it cannot read. It goes on answering the last
+version 1 token it admitted, as a node that missed a token would, until it
+is upgraded: a site moved to version 2 is served correctly only by nodes
+at 0.20.0 or later.
 
 ## 3. Hosting terms
 

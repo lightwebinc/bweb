@@ -282,6 +282,7 @@ func (r *Records) publish() {
 		if len(w.hosts) > 0 {
 			s.Hosts = w.hosts
 		} else {
+			s.Claimed = true
 			var hosts []string
 			for _, h := range s.Hosts {
 				if !bound[h] && claims[h] == 1 {
@@ -366,7 +367,7 @@ func fromRecord(id string, rec *siterec.Site) (*Site, error) {
 	if !ok {
 		return nil, fmt.Errorf("the record's bucket %s has no S3 name", rec.Bucket)
 	}
-	s := &Site{ID: id, Hosts: append([]string(nil), rec.Hosts...), Bucket: bucket, Owner: hex.EncodeToString(rec.Owner), Index: rec.Index, Error: rec.Error, Public: rec.Public}
+	s := &Site{ID: id, Hosts: append([]string(nil), rec.Hosts...), Bucket: bucket, Owner: hex.EncodeToString(rec.Owner), Index: rec.Index, Error: rec.Error, Public: rec.Public, Record: rec}
 	sort.Strings(s.Hosts)
 	for _, rule := range rec.Headers {
 		set := map[string]string{}

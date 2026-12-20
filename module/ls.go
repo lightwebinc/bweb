@@ -523,7 +523,7 @@ func (s *Service) Lookup(ctx context.Context, q *lookup.LookupQuestion) (*lookup
 			return nil, errors.New("ls_bweb: host is not a lower-case DNS name")
 		}
 		for site := range s.bySite {
-			if t := s.latest(site); t != nil && t.token.Public && contains(t.token.Hosts, query.Host) {
+			if t := s.latest(site); t != nil && t.token.Public && t.token.Answers(query.Host) {
 				rows = append(rows, t)
 			}
 		}
@@ -731,15 +731,6 @@ func less(a, b *row) bool {
 		return c < 0
 	}
 	return a.op.Index < b.op.Index
-}
-
-func contains(a []string, s string) bool {
-	for _, x := range a {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // GetDocumentation implements module.LookupService.
