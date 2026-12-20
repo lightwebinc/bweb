@@ -125,6 +125,7 @@ bin/bweb -config /etc/bweb/bweb.json
 | [Configuration](docs/configuration.md) | every setting, with defaults and examples |
 | [HTTP behavior](docs/server.md) | what a reader gets for each request |
 | [Operations](docs/operations.md) | deployment, the front server, sizing, the deny list, troubleshooting |
+| [The manifest](docs/manifest.md) | `/manifest.json` written from the domain's bindings |
 | [The fixed front](docs/front.md) | the release's Caddy and NGINX files, the gate, `bweb front check` |
 | [The checker](docs/check.md) | `bweb check`: verdicts on a site's servers for a renderer on the same node |
 | [Records](docs/spec.md) | the site, hosting terms, serving advertisement and outcome records, and how a host admits them (draft) |

@@ -35,6 +35,13 @@ until 1.0, a minor release may change the configuration.
 - `bweb whois -pin HASH`: trust no certificate authority; the server's TLS
   key must hash to a pin.
 
+- `bweb manifest write` and `check` (`docs/manifest.md`): `/manifest.json`
+  written from the zone's `_overlay` and `_trust` bindings (bcommon
+  `binding`), stored as an ordinary object, and held to the bindings.
+- Pins bcommon at the commit of its `binding` package (bcommon pull
+  request 114), and go-sdk v1.7.12 with it: re-pinned to the bcommon release
+  that carries it before this version is tagged.
+
 ### Removed
 
 - `examples/caddy` and `examples/nginx`, the per-site front examples: the
