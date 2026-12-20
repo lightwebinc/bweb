@@ -63,6 +63,20 @@ const (
 	maxUnknown = 64
 	// resolvers bounds the names one advertised answer resolves at once.
 	resolvers = 8
+	// maxVerdicts bounds the verdicts kept, and maxPinned the servers
+	// remembered as having shown a listed TLS key (pinned): past either,
+	// the expired go first, then one at random.
+	maxVerdicts = 1 << 14
+	maxPinned   = 1 << 14
+	// pinnedFor is how long a server is remembered as having shown a
+	// listed key after it last did.
+	pinnedFor = 24 * time.Hour
+	// rateWindow and ratePerClient bound the requests of one client
+	// address when no token is set; at most maxClients are counted in a
+	// window, and a new one past that is refused.
+	rateWindow    = time.Minute
+	ratePerClient = 120
+	maxClients    = 1 << 12
 )
 
 // Checker answers the checker's two requests. Set the fields, then serve
@@ -111,6 +125,9 @@ type Checker struct {
 	base     context.Context
 	mu       sync.Mutex
 	cache    map[string]verdict
+	pinned   map[string]time.Time
+	rateAt   time.Time
+	rates    map[string]int
 	flights  map[string]*flight
 	sites    map[string]*siteState
 	resolved map[string]resolution
@@ -240,6 +257,8 @@ func (c *Checker) init() {
 		}
 		c.slots = make(chan struct{}, c.MaxChecks)
 		c.cache = map[string]verdict{}
+		c.pinned = map[string]time.Time{}
+		c.rates = map[string]int{}
 		c.flights = map[string]*flight{}
 		c.sites = map[string]*siteState{}
 		c.resolved = map[string]resolution{}
@@ -275,6 +294,11 @@ func (c *Checker) sweep() {
 	for k, v := range c.cache {
 		if now.Sub(v.at) >= c.CacheTTL {
 			delete(c.cache, k)
+		}
+	}
+	for k, at := range c.pinned {
+		if now.Sub(at) >= pinnedFor {
+			delete(c.pinned, k)
 		}
 	}
 	for k, v := range c.resolved {
@@ -407,6 +431,8 @@ func (c *Checker) answerWith(r *http.Request, do func(context.Context, *request)
 		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(c.Token)) != 1 {
 			return http.StatusUnauthorized, errBody{"a bearer token is required"}
 		}
+	} else if !c.rateAllow(r.RemoteAddr) {
+		return http.StatusTooManyRequests, errBody{fmt.Sprintf("at most %d requests a minute from one address with no token", ratePerClient)}
 	}
 	if r.Method != http.MethodGet {
 		return http.StatusMethodNotAllowed, errBody{"GET only"}
@@ -442,6 +468,27 @@ func (c *Checker) answerWith(r *http.Request, do func(context.Context, *request)
 		c.Metrics.unjudged()
 		return http.StatusServiceUnavailable, errBody{err.Error()}
 	}
+}
+
+// rateAllow counts a request from remote (host:port) when the checker has
+// no token: at most ratePerClient a client address each rateWindow.
+func (c *Checker) rateAllow(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	now := c.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now.Sub(c.rateAt) >= rateWindow {
+		c.rateAt, c.rates = now, map[string]int{}
+	}
+	n, seen := c.rates[host]
+	if n >= ratePerClient || !seen && len(c.rates) >= maxClients {
+		return false
+	}
+	c.rates[host] = n + 1
+	return true
 }
 
 func siteID(s string) (id [32]byte, ok bool) {
@@ -513,7 +560,7 @@ func (c *Checker) check(ctx context.Context, req *request) ([]Server, error) {
 			out[i] = c.judge(ctx, req, "check "+req.hex+" "+hp+" "+name+" "+q.key(), srv, func(ctx context.Context) Server {
 				srv := c.challengeAs(ctx, p, srv, ip, "", name)
 				if len(q.pins) > 0 {
-					srv = c.pinCheck(ctx, srv, ip, name, q)
+					srv = c.pinCheck(ctx, srv, ip, name, q, req.hex)
 				}
 				return srv
 			})
@@ -671,7 +718,7 @@ func (c *Checker) judge(ctx context.Context, req *request, key string, srv Serve
 				delete(c.flights, key)
 			}
 			if !f.srv.Unjudged {
-				c.cache[key] = verdict{f.srv, c.Now()}
+				c.keepLocked(key, f.srv)
 			}
 			c.mu.Unlock()
 			close(f.done)
@@ -685,6 +732,26 @@ func (c *Checker) judge(ctx context.Context, req *request, key string, srv Serve
 	case <-ctx.Done():
 		return unjudgedEntry(c, srv, fmt.Sprintf("no verdict within the answer's time: %v", ctx.Err()))
 	}
+}
+
+// keepLocked keeps a verdict: with maxVerdicts kept, the expired go
+// first, then one at random.
+func (c *Checker) keepLocked(key string, srv Server) {
+	now := c.Now()
+	if _, ok := c.cache[key]; !ok && len(c.cache) >= maxVerdicts {
+		for k, v := range c.cache {
+			if now.Sub(v.at) >= c.CacheTTL {
+				delete(c.cache, k)
+			}
+		}
+		for k := range c.cache {
+			if len(c.cache) < maxVerdicts {
+				break
+			}
+			delete(c.cache, k)
+		}
+	}
+	c.cache[key] = verdict{srv, now}
 }
 
 func unjudgedEntry(c *Checker, srv Server, why string) Server {
@@ -744,17 +811,9 @@ func (c *Checker) challengeAs(ctx context.Context, p *prepared, srv Server, ip n
 		c.Metrics.check("unjudged", 0)
 		return unjudgedEntry(c, srv, err.Error())
 	}
-	select {
-	case c.slots <- struct{}{}:
-	default:
-		waited := c.Now()
-		select {
-		case c.slots <- struct{}{}:
-			c.Metrics.slotWait(c.Now().Sub(waited))
-		case <-ctx.Done():
-			c.Metrics.check("unjudged", 0)
-			return unjudgedEntry(c, srv, "no challenge slot came free in time (check.max_checks)")
-		}
+	if !c.takeSlot(ctx) {
+		c.Metrics.check("unjudged", 0)
+		return unjudgedEntry(c, srv, "no challenge slot came free in time (check.max_checks)")
 	}
 	c.Metrics.inFlight(1)
 	start := time.Now()
@@ -781,6 +840,25 @@ func (c *Checker) challengeAs(ctx context.Context, p *prepared, srv Server, ip n
 	}
 	c.Metrics.check(result, took)
 	return srv
+}
+
+// takeSlot waits for one of the check.max_checks slots every dial of a
+// challenge or a pin check runs in; false when ctx ends first. Free it
+// with <-c.slots.
+func (c *Checker) takeSlot(ctx context.Context) bool {
+	select {
+	case c.slots <- struct{}{}:
+		return true
+	default:
+	}
+	waited := c.Now()
+	select {
+	case c.slots <- struct{}{}:
+		c.Metrics.slotWait(c.Now().Sub(waited))
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // pinnedClient is the challenge's client dialing one address whatever

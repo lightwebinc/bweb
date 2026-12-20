@@ -56,8 +56,47 @@ type Server struct {
 	// TermsPath): the node advertises, and is paid by races.
 	Host     http.Handler
 	failures oncePerSecond
+	gates    gateThrottle
 	// Metrics, when set, counts every answer.
 	Metrics *Metrics
+}
+
+// gateThrottle bounds the gate's yes answers: each is a certificate the
+// front may try to obtain, and a site's names are its own claim (a watched
+// record's names are not proven to be the owner's). At most gatePerName
+// yes answers a name and gatePerSite a site in each gateWindow; past them
+// the gate answers 429 until the window turns. At most gateKeys names and
+// sites are counted in a window; past that a new one is refused too.
+type gateThrottle struct {
+	mu    sync.Mutex
+	start time.Time
+	n     map[string]int
+}
+
+const (
+	gateWindow  = time.Hour
+	gatePerName = 4
+	gatePerSite = 40
+	gateKeys    = 1 << 14
+)
+
+// allow counts a yes answer for name of site, or reports that it is over.
+func (g *gateThrottle) allow(now time.Time, name, site string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.n == nil || now.Sub(g.start) >= gateWindow {
+		g.start, g.n = now, map[string]int{}
+	}
+	kn, ks := "n:"+name, "s:"+site
+	if g.n[kn] >= gatePerName || g.n[ks] >= gatePerSite {
+		return false
+	}
+	if len(g.n)+2 > gateKeys && (g.n[kn] == 0 || g.n[ks] == 0) {
+		return false
+	}
+	g.n[kn]++
+	g.n[ks]++
+	return true
 }
 
 // oncePerSecond counts events and lets one a second be reported.
@@ -114,20 +153,53 @@ func NewServer(c *Config, store Store, deny *Deny) *Server {
 // that lists it (claimed), or a version 2 record whose name hashes hold its
 // hash (hashed, matched at the request, since a hash cannot be listed by
 // name). A name two records claim is served by neither.
+//
+// Each version 2 record salts its hashes with its own site id, so a name
+// is matched by one hash a record. The table keeps what each name it has
+// been asked for resolved to (index, at most maxIndexed names, built anew
+// with each table at every reload): a name asked again, known or unknown,
+// costs one lookup and no hash.
 type siteTable struct {
 	bound   map[string]*Site
 	claimed map[string]*Site
 	hashed  []*Site
+
+	mu    sync.Mutex
+	index map[string]*Site // nil for a name no site answers
 }
 
-// site is the site that answers name, or nil.
+// maxIndexed bounds a table's index of names asked for: past it, a new
+// name is matched by hashing, and not kept.
+const maxIndexed = 1 << 14
+
+// site is the site that answers name (as hostOf gives it), or nil.
 func (t *siteTable) site(name string) *Site {
-	if t == nil {
+	if t == nil || name == "" {
 		return nil
 	}
 	if s := t.bound[name]; s != nil {
 		return s
 	}
+	if len(t.hashed) == 0 {
+		return t.claimed[name]
+	}
+	t.mu.Lock()
+	s, known := t.index[name]
+	t.mu.Unlock()
+	if known {
+		return s
+	}
+	s = t.match(name)
+	t.mu.Lock()
+	if len(t.index) < maxIndexed {
+		t.index[name] = s
+	}
+	t.mu.Unlock()
+	return s
+}
+
+// match is site's answer for a name the configuration does not bind.
+func (t *siteTable) match(name string) *Site {
 	found := t.claimed[name]
 	for _, s := range t.hashed {
 		if s.Record.Answers(name) {
@@ -143,7 +215,7 @@ func (t *siteTable) site(name string) *Site {
 // SetSites replaces the sites served. A name two sites carry goes to the
 // first. Requests in flight finish on the site they started with.
 func (s *Server) SetSites(sites []*Site) {
-	t := &siteTable{bound: map[string]*Site{}, claimed: map[string]*Site{}}
+	t := &siteTable{bound: map[string]*Site{}, claimed: map[string]*Site{}, index: map[string]*Site{}}
 	for _, site := range sites {
 		m := t.bound
 		if site.Claimed {
@@ -244,8 +316,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 	p = path.Clean(p)
 	// A redirect rule of the site's record (version 2) answers before the
 	// store is read: the record decides it, as it decides headers.
+	// The rule's tail is taken from the path as sent, escaped, never from
+	// its decoded bytes.
 	if site.Record != nil {
-		rp := p
+		rp := path.Clean(r.URL.EscapedPath())
 		if dir && rp != "/" {
 			rp += "/"
 		}
@@ -455,12 +529,15 @@ func (s *Server) unavailable(w http.ResponseWriter, by string) {
 	http.Error(w, "unavailable: this server refuses this content under its operator's policy", http.StatusUnavailableForLegalReasons)
 }
 
-// hostOf is a Host header without its port, lower case.
+// hostOf is a Host header without its port, folded by siterec.FoldName
+// (ASCII only, lower case, one trailing dot off), or "" for a name that is
+// not ASCII: no site answers it.
 func hostOf(h string) string {
 	if host, _, err := net.SplitHostPort(h); err == nil {
 		h = host
 	}
-	return strings.ToLower(strings.TrimSuffix(h, "."))
+	f, _ := siterec.FoldName(h)
+	return f
 }
 
 // hexRoot reports a closure root as a store names it: 64 lower-case hex
@@ -481,7 +558,7 @@ func hexRoot(s string) bool {
 // gate answers the fixed front's question: may it ask for a certificate for
 // this name? 200 only when the name is one of a public site this node
 // serves and neither the name, the site nor its owner is denied; 403
-// otherwise. Only the front on this host asks: a request that came through
+// otherwise, and 429 past the throttle (gateThrottle). Only the front on this host asks: a request that came through
 // a proxy (it carries X-Forwarded-For or Forwarded) or from an address that
 // is not loopback is answered 404, as a path with no site, so the gate
 // tells no reader which names this node serves.
@@ -498,8 +575,8 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	name := strings.ToLower(strings.TrimSuffix(r.URL.Query().Get("domain"), "."))
-	if !siterec.ValidHost(name) {
+	name, ascii := siterec.FoldName(r.URL.Query().Get("domain"))
+	if !ascii || !siterec.ValidHost(name) {
 		http.Error(w, "not a host name", http.StatusForbidden)
 		return
 	}
@@ -511,6 +588,10 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request) {
 	s.refreshDeny()
 	if by := refuses(s.deny, site, name); by != "" {
 		http.Error(w, "denied by "+by, http.StatusForbidden)
+		return
+	}
+	if !s.gates.allow(time.Now(), name, site.ID) {
+		http.Error(w, "too many certificate asks for this name or site; try later", http.StatusTooManyRequests)
 		return
 	}
 	_, _ = io.WriteString(w, "ok\n")

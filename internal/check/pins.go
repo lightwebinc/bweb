@@ -123,29 +123,73 @@ func presented(ctx context.Context, addr, name string) (string, error) {
 // pinCheck adds the TLS key's verdict to srv: a completed handshake with a
 // key not among the pins fails it. No handshake (refused, reset, timeout,
 // an alert, no certificate for the name) leaves the challenge's verdict as
-// it is, with tls "": a new member holds no certificate for a front-door
-// name until it is answered (bdns docs/render.md section 5.4).
-func (c *Checker) pinCheck(ctx context.Context, srv Server, ip net.IP, name string, q *pinQuestion) Server {
+// it is, with tls "", only while the server (site, address, tls_port and
+// pins) has not shown a listed key: a new member holds no certificate for
+// a front-door name until it is answered (bdns docs/render.md section
+// 5.4). Once it has, within pinnedFor, no handshake fails it. The dial
+// runs in a challenge slot.
+func (c *Checker) pinCheck(ctx context.Context, srv Server, ip net.IP, name string, q *pinQuestion, site string) Server {
 	got := ""
 	srv.TLS = &got
 	if srv.Unjudged || !c.allowed(ip) {
 		return srv
 	}
+	if !c.takeSlot(ctx) {
+		return unjudgedEntry(c, srv, "no challenge slot came free in time for the TLS key (check.max_checks)")
+	}
 	h, err := presented(ctx, net.JoinHostPort(ip.String(), strconv.Itoa(q.tlsPort)), name)
+	<-c.slots
+	mem := site + " " + ip.String() + " " + q.key()
 	if err != nil {
+		why := "tls key: no handshake at port " + strconv.Itoa(q.tlsPort) + ": " + err.Error()
+		if c.wasPinned(mem) {
+			srv.Pass, srv.Reason = false, why+" (a listed key was shown before)"
+			return srv
+		}
 		if srv.Reason == "" {
-			srv.Reason = "tls key: no handshake at port " + strconv.Itoa(q.tlsPort) + ": " + err.Error()
+			srv.Reason = why
 		}
 		return srv
 	}
 	got = h
 	for _, p := range q.pins {
 		if subtle.ConstantTimeCompare([]byte(p), []byte(h)) == 1 {
+			c.markPinned(mem)
 			return srv
 		}
 	}
 	srv.Pass, srv.Reason = false, "tls key "+h+" is not among the pins"
 	return srv
+}
+
+// wasPinned reports a server that showed a listed key within pinnedFor.
+func (c *Checker) wasPinned(k string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at, ok := c.pinned[k]
+	return ok && c.Now().Sub(at) < pinnedFor
+}
+
+// markPinned remembers a server that showed a listed key: with maxPinned
+// kept, the expired go first, then one at random.
+func (c *Checker) markPinned(k string) {
+	now := c.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.pinned[k]; !ok && len(c.pinned) >= maxPinned {
+		for x, at := range c.pinned {
+			if now.Sub(at) >= pinnedFor {
+				delete(c.pinned, x)
+			}
+		}
+		for x := range c.pinned {
+			if len(c.pinned) < maxPinned {
+				break
+			}
+			delete(c.pinned, x)
+		}
+	}
+	c.pinned[k] = now
 }
 
 // ObservedURL is one path of an /v1/observe answer.
@@ -197,8 +241,11 @@ func (c *Checker) observe(ctx context.Context, req *request) (*ObserveAnswer, er
 		return nil, badRequest(fmt.Sprintf("at most %d paths", MaxObservePaths))
 	}
 	for _, p := range paths {
-		if !strings.HasPrefix(p, "/") || len(p) > 1024 || strings.ContainsAny(p, "?#\r\n\x00") {
-			return nil, badRequest("a path starts with / and has no query or fragment")
+		if !strings.HasPrefix(p, "/") || len(p) > 1024 || strings.ContainsAny(p, "?#") || !printable(p) {
+			return nil, badRequest("a path starts with / and is printable ASCII with no space, query or fragment")
+		}
+		if _, err := url.ParseRequestURI(p); err != nil {
+			return nil, badRequest("a path is a request URI: " + err.Error())
 		}
 	}
 	p, err := c.prepare(ctx, req)
@@ -209,6 +256,9 @@ func (c *Checker) observe(ctx context.Context, req *request) (*ObserveAnswer, er
 		return nil, badRequest("the site's record does not answer to " + name)
 	}
 	obs, err := web.Observe(ctx, p.ref.Reference, p.site, name, paths)
+	if errors.Is(err, web.ErrObservePath) {
+		return nil, badRequest(err.Error())
+	}
 	if err != nil {
 		return nil, unjudged("%v", err)
 	}
@@ -220,4 +270,14 @@ func (c *Checker) observe(ctx context.Context, req *request) (*ObserveAnswer, er
 		}
 	}
 	return ans, nil
+}
+
+// printable is printable ASCII with no space.
+func printable(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
 }
