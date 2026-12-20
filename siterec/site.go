@@ -296,11 +296,11 @@ func (r Redirect) check() error {
 	default:
 		return errors.New("a status is 301, 302, 307 or 308")
 	}
-	if !strings.HasPrefix(r.Prefix, "/") || len(r.Prefix) > MaxHeader || !lineSafe(r.Prefix) {
-		return errors.New("a prefix starts with / and is one line of at most 1,024 bytes")
+	if !strings.HasPrefix(r.Prefix, "/") || len(r.Prefix) > MaxHeader || !lineSafe(r.Prefix) || strings.IndexByte(r.Prefix, '\\') >= 0 {
+		return errors.New("a prefix starts with / and is one line of at most 1,024 bytes, with no backslash")
 	}
-	if len(r.Target) > MaxHeader || !lineSafe(r.Target) {
-		return errors.New("a target is one line of at most 1,024 bytes")
+	if len(r.Target) > MaxHeader || !lineSafe(r.Target) || strings.IndexByte(r.Target, '\\') >= 0 {
+		return errors.New("a target is one line of at most 1,024 bytes, with no backslash")
 	}
 	if strings.HasPrefix(r.Target, "/") {
 		if strings.HasPrefix(r.Target, "//") {
@@ -326,23 +326,53 @@ func lineSafe(s string) bool {
 	return true
 }
 
+// FoldName is a name as a site matches it: ASCII only (ok is false for any
+// other byte, so no Unicode case rule can make two names one), lower case,
+// with at most one trailing dot taken off.
+func FoldName(name string) (string, bool) {
+	b := []byte(strings.TrimSuffix(name, "."))
+	for i, c := range b {
+		if c >= 0x80 {
+			return "", false
+		}
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b), true
+}
+
 // NameHash is a name as a version 2 site record carries it:
-// SHA-256(DomainSiteName || site || name), name in lower case with no
-// trailing dot. Salted by the site id, a list of hashes shows nothing about
-// the names until one is guessed, and a guess for one site is no guess for
-// another.
+// SHA-256(DomainSiteName || site || name), name folded by FoldName. A name
+// FoldName refuses is hashed as it is, unfolded: no record holds such a
+// hash, since names are written only after ValidHost. The salt is the
+// site id, which is public: a list of hashes hides the names from a casual
+// reader, and a guess for one site is no guess for another, but anyone can
+// confirm a guessed name. It is not secrecy.
 func NameHash(site [32]byte, name string) [32]byte {
+	if f, ok := FoldName(name); ok {
+		name = f
+	}
+	return nameHash(site, name)
+}
+
+// nameHash is NameHash of a name already folded.
+func nameHash(site [32]byte, name string) [32]byte {
 	h := sha256.New()
 	h.Write([]byte(DomainSiteName))
 	h.Write(site[:])
-	h.Write([]byte(strings.TrimSuffix(strings.ToLower(name), ".")))
+	h.Write([]byte(name))
 	return [32]byte(h.Sum(nil))
 }
 
 // Answers reports whether the record names name: one of its hosts in
-// version 1, the hash of name among its names in version 2.
+// version 1, the hash of name among its names in version 2. A name that is
+// not ASCII is never answered.
 func (s *Site) Answers(name string) bool {
-	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	name, ok := FoldName(name)
+	if !ok {
+		return false
+	}
 	if s.Version != 2 {
 		for _, h := range s.Hosts {
 			if h == name {
@@ -351,7 +381,7 @@ func (s *Site) Answers(name string) bool {
 		}
 		return false
 	}
-	want := NameHash(s.Site, name)
+	want := nameHash(s.Site, name)
 	for _, n := range s.Names {
 		if n == want {
 			return true
@@ -361,15 +391,24 @@ func (s *Site) Answers(name string) bool {
 }
 
 // RedirectFor is the first redirect rule that matches a request for name
-// and path (with its leading "/"): its rule's name is nil or name's hash,
-// and the path is its prefix, or below it when the prefix ends in "/". The
-// location is the target, with the rest of the path below the prefix added
-// when both prefix and target end in "/". ok is false when none matches.
+// and escaped path (the request's path as sent, percent-encoded, cleaned of
+// dot segments, with its leading "/"): its rule's name is nil or name's
+// hash, and the path is its prefix, or below it when the prefix ends in "/".
+// The location is the target, with the rest of the path below the prefix
+// added when both prefix and target end in "/". That tail comes from the
+// escaped path, never from decoded bytes, and is percent-encoded again
+// (escapeTail); a tail with a backslash, raw or encoded, matches no rule.
+// A location that is a path starts with "/" and never with "//" or "/\",
+// so no browser reads it as another host. ok is false when none matches.
 func (s *Site) RedirectFor(name, path string) (location string, status int, ok bool) {
 	if len(s.Redirects) == 0 {
 		return "", 0, false
 	}
-	nh := NameHash(s.Site, name)
+	name, ascii := FoldName(name)
+	if !ascii {
+		return "", 0, false
+	}
+	nh := nameHash(s.Site, name)
 	for _, r := range s.Redirects {
 		if r.Name != nil && *r.Name != nh {
 			continue
@@ -380,11 +419,81 @@ func (s *Site) RedirectFor(name, path string) (location string, status int, ok b
 		}
 		loc := r.Target
 		if strings.HasSuffix(r.Prefix, "/") && strings.HasSuffix(r.Target, "/") {
-			loc += path[len(r.Prefix):]
+			tail, ok := escapeTail(path[len(r.Prefix):])
+			if !ok {
+				return "", 0, false
+			}
+			loc += tail
+		}
+		if !safeLocation(loc) {
+			return "", 0, false
 		}
 		return loc, r.Status, true
 	}
 	return "", 0, false
+}
+
+// escapeTail percent-encodes an escaped path's tail for a Location header:
+// a byte outside the URL path characters becomes %XX, and a "%" that does
+// not start an escape becomes %25, so a tail already encoded is kept as it
+// is. ok is false when the tail holds a backslash, raw or as %5C.
+func escapeTail(tail string) (string, bool) {
+	if strings.IndexByte(tail, '\\') >= 0 {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(tail); i++ {
+		c := tail[i]
+		switch {
+		case c == '%' && i+2 < len(tail) && ishex(tail[i+1]) && ishex(tail[i+2]):
+			if v := unhex(tail[i+1])<<4 | unhex(tail[i+2]); v == '\\' {
+				return "", false
+			}
+			b.WriteString(tail[i : i+3])
+			i += 2
+		case pathByte(c):
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String(), true
+}
+
+// pathByte is a byte a URL path carries as it is (RFC 3986 pchar and "/").
+func pathByte(c byte) bool {
+	switch {
+	case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		return true
+	}
+	return strings.IndexByte("-._~!$&'()*+,;=:@/", c) >= 0
+}
+
+func ishex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case c <= '9':
+		return c - '0'
+	case c >= 'a':
+		return c - 'a' + 10
+	}
+	return c - 'A' + 10
+}
+
+// safeLocation holds a redirect's location to a path on this site or an
+// https URL: a path starts with "/" and not with "//" or "/\\", and the
+// whole is one line of printable ASCII.
+func safeLocation(loc string) bool {
+	if !lineSafe(loc) || strings.IndexByte(loc, '\\') >= 0 {
+		return false
+	}
+	if strings.HasPrefix(loc, "/") {
+		return !strings.HasPrefix(loc, "//") && !strings.HasPrefix(loc, "/\\")
+	}
+	return strings.HasPrefix(loc, "https://")
 }
 
 func readHosts(f *record.Fields) ([]string, error) {

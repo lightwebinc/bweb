@@ -13,18 +13,26 @@ until 1.0, a minor release may change the configuration.
   a path prefix, a target, 301/302/307/308). `bweb site mint` and `update`
   write version 2; `-redirects FILE` sets the rules. Nodes read both
   versions; a version 1 token never follows a version 2 one.
+- A redirect's added path is taken from the request path as sent and
+  percent-encoded; a backslash in a prefix, a target or the added path is
+  refused, and a path `Location` never starts with `//` or `/\`.
+- Names are folded ASCII only (any other byte matches no site), lower
+  case, one trailing dot off. A node keeps what each name it is asked for
+  resolved to, per load of its sites, so a name asked again costs no hash.
 
 - The fixed front (`docs/front.md`): one Caddy file and one NGINX file for
   the release, with nothing in them about any one site, and a short
   operator include. Caddy asks `bweb`'s new gate,
   `GET /.well-known/bweb/gate?domain=`, before it obtains a certificate
-  (loopback only, 404 through a proxy); P-384 keys kept across renewals.
+  (loopback only, 404 through a proxy, at most 4 yes answers a name and
+  40 a site an hour, then 429); NGINX reads a certificate path only for a
+  TLS name of lower-case labels; P-384 keys kept across renewals.
   `bweb front digest`, `print`, `names` and `check` (the same requests
   through the front and straight to `bweb`, compared, with a node_exporter
   textfile). Digests: Caddyfile
   `8844e186ac6d3811f8051e9388b731e285c9d9e3a85310d055cf86bd102d877a`,
   nginx.conf
-  `9f3981c0845588af20b485a2b36092ffb8215345f8216882af16f75baf8fca65`.
+  `4e0c53fd781fd7bfe1fa992bcbcabc6d62ba7f8f8c1e6f14cdc0a48ef823bf78`.
 
 - The loopback checker (`bweb check`, bdns's contract): `/v1/check` takes
   `name`, `tls_port` and up to four `pin`s; with pins each address's TLS

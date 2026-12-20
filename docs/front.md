@@ -50,7 +50,19 @@ Caddy's `on_demand_tls` question: may it ask for a certificate for this
 name? `200` only when the name is one of a public site this node serves (a
 name the configuration binds, or a name a site record claims, by its hash
 for a version 2 record) and neither the name, the site nor its owner is on
-the deny list; `403` otherwise.
+the deny list; `403` otherwise. The name is folded first: ASCII only (any
+other byte is `403`), lower case, at most one trailing dot off.
+
+A site's names are its owner's claim. A version 2 record carries hashes
+of names, and nothing in it proves the owner controls them: a tenant
+whose site this node watches can list names it does not control and make
+the front try certificates for them. The authority then refuses (no
+`CNAME` or `A` record points at the node, or the zone's CAA set names
+another), but each try costs an order with the authority and counts
+against the account's rate limits. The gate throttles its `200`s to bound
+this: at most 4 a name and 40 a site an hour, then `429` until the hour
+turns. The gate does not resolve the name in DNS, since a front may sit
+behind a CDN whose addresses are not the node's.
 
 Only the front on the same host asks. A request from an address that is not
 loopback, or one that came through a proxy (it carries `X-Forwarded-For`
@@ -68,7 +80,7 @@ part must be the host record's.
 | Front | Where | Holds |
 | --- | --- | --- |
 | Caddy | `/etc/bweb/front/operator.caddy`, imported into the global options; `BWEB_UPSTREAM` in Caddy's environment (default `127.0.0.1:8480`) | `email`, `acme_ca`, `default_bind` (listening addresses), `storage`, `log` |
-| NGINX | `/etc/bweb/front/nginx/`: `http.conf` (log sinks), `upstream.conf` (`server 127.0.0.1:8480;`), `listen-https.conf`, `listen-http.conf`; certificates under `/etc/bweb/front/certs/<name>/` | addresses, upstream, logs, certificates |
+| NGINX | `/etc/bweb/front/nginx/`: `http.conf` (log sinks), `upstream.conf` (`server 127.0.0.1:8480;`), `listen-https.conf`, `listen-http.conf`; certificates under `/etc/bweb/front/certs/<name>/` (the TLS server name, used in the path only when it is lower-case labels of letters, digits and hyphens) | addresses, upstream, logs, certificates |
 
 NGINX has no certificates on demand: the operator's ACME client keeps one
 certificate for each name `bweb front names -config bweb.json` prints (the

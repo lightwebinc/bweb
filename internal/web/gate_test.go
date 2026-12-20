@@ -3,6 +3,7 @@ package web
 import (
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func gateAsk(s *Server, remote, domain string, hdr ...string) int {
@@ -41,5 +42,35 @@ func TestGate(t *testing.T) {
 		if got := gateAsk(s, c.remote, c.domain, c.hdr...); got != c.want {
 			t.Errorf("gate %s from %s %v = %d, want %d", c.domain, c.remote, c.hdr, got, c.want)
 		}
+	}
+}
+
+// The gate's yes answers are throttled by name and by site, and a name that
+// is not ASCII is refused before any fold.
+func TestGateThrottle(t *testing.T) {
+	s, _, _ := testServer(t, "")
+	for i := 0; i < gatePerName; i++ {
+		if got := gateAsk(s, "127.0.0.1:5000", "one.example"); got != 200 {
+			t.Fatalf("ask %d = %d", i, got)
+		}
+	}
+	if got := gateAsk(s, "127.0.0.1:5000", "One.example."); got != 429 {
+		t.Fatalf("past the name's throttle: %d", got)
+	}
+	if got := gateAsk(s, "127.0.0.1:5000", "\u212aey.example"); got != 403 {
+		t.Fatalf("non-ASCII name: %d", got)
+	}
+	var g gateThrottle
+	now := time.Now()
+	for i := 0; i < gatePerSite; i++ {
+		if !g.allow(now, string(rune('a'+i%26))+string(rune('a'+i/26))+".example", "site") {
+			t.Fatalf("name %d refused", i)
+		}
+	}
+	if g.allow(now, "new.example", "site") {
+		t.Fatal("past the site's throttle")
+	}
+	if !g.allow(now.Add(gateWindow), "new.example", "site") {
+		t.Fatal("the window did not turn")
 	}
 }
