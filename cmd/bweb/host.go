@@ -25,10 +25,12 @@ bweb site ...                     mint and update a site's record (bweb site hel
 bweb race ...                     open, run and settle a site's hosting race (bweb race help)
 bweb check -config FILE           the loopback checker a renderer on this node asks (docs/check.md)
 bweb abuse ...                    reports and the operator's desk (bweb abuse help)
-bweb whois [-engine URL] [-json] URL
+bweb whois [-engine URL] [-json] [-pin HASH]... URL
                                   what is known of a URL a node serves: the site, the object's
                                   hash and root, and with an engine the site's owner, bucket,
-                                  races and servers, and the deny entries that refuse it
+                                  races and servers, and the deny entries that refuse it;
+                                  -pin trusts no authority: the server's TLS key must hash
+                                  to a pin (the bdns host record's key 10, TLSA 3 1 1)
 bweb front digest|print|names|check
                                   the fixed front: its files' digests, the files, the names
                                   to certify, and a check of a front against bweb (docs/front.md)

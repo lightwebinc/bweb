@@ -26,6 +26,15 @@ until 1.0, a minor release may change the configuration.
   nginx.conf
   `9f3981c0845588af20b485a2b36092ffb8215345f8216882af16f75baf8fca65`.
 
+- The loopback checker (`bweb check`, bdns's contract): `/v1/check` takes
+  `name`, `tls_port` and up to four `pin`s; with pins each address's TLS
+  key is compared with them and the verdict carries `tls`, the hash
+  presented. New `/v1/observe`: what a reader should observe for a site at
+  a name (status, `ETag`, the record's headers, redirect, the manifest),
+  computed from the record and the store.
+- `bweb whois -pin HASH`: trust no certificate authority; the server's TLS
+  key must hash to a pin.
+
 ### Removed
 
 - `examples/caddy` and `examples/nginx`, the per-site front examples: the

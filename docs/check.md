@@ -128,6 +128,7 @@ A `200`:
 | `checked` | when the verdict was made, RFC 3339, UTC. A kept verdict keeps its time |
 | `samples`, `passed` | reads made and reads that passed; 0 and 0 for an address refused unread or unjudged |
 | `reason` | why it failed (the first failed read) or was not judged, or empty |
+| `tls` | present only when the question named a `pin`: the SHA-256 of the SubjectPublicKeyInfo the server presented at `tls_port`, 64 hex digits, or `""` when no handshake was made. A caller that named pins reads a passing entry without it as failed (an older checker) |
 
 `/v1/check` lists the addresses in the order named, once each.
 `/v1/advertised` lists them as the race ranks: by the block of each
@@ -147,6 +148,48 @@ no live advertisement answers an empty list.
 | `503` | nothing can be judged: the engine or the header source did not answer, the store did not list the site's bucket, the bucket holds nothing to sample, or the site's topic was asked of the engine less than 30 s ago and its record has not arrived. No verdict is kept. A failure for one address only is an `unjudged` entry in a `200` |
 
 Every error answer is `{"error": "<why>"}`.
+
+### The host name and the TLS key (bdns contract, derived configuration C2)
+
+`/v1/check` takes three more parameters, all optional:
+
+| Parameter | Rule | Effect |
+| --- | --- | --- |
+| `name` | a lower-case DNS name the site's record answers to (a version 1 host, or one whose hash a version 2 record holds) | the challenge sends it in `Host` and TLS names it. Absent: the record's first host name. A version 2 record names its hosts by hash only, so for it `name` is required (`400` without it). A name the record does not answer to is `400` |
+| `tls_port` | 1 to 65,535; default 443 | the port of the TLS key check |
+| `pin` | 64 lower-case hex digits, at most 4, repeatable | for each address, after the challenge, a TLS handshake at `<address>:<tls_port>` with SNI `name`, verifying no chain: the verdict fails with a reason starting `tls key` unless the SHA-256 of the leaf certificate's SubjectPublicKeyInfo is a pin. The renderer sends the hashes of the member's host record key 10, the same that it renders as `TLSA 3 1 1` |
+
+A verdict is kept per site, address, port, name and pins.
+
+### `/v1/observe`: what a reader should see
+
+```text
+GET /v1/observe?site=<64 hex>&name=<name>[&path=<p>]...[&fresh=1]
+```
+
+The profile's HTTP part (derived configuration section 8.1), computed by
+this release's own serving code from the site record the checker reads and
+the node's store. It never fetches a server: a prober compares a server's
+answers with it. At most 16 `path`s, each starting with `/`, with no query
+or fragment; none is `/` and `/manifest.json`. Token, `fresh`, `no-store`,
+`401`, `404`, `405` and `503` as above; `400` also for a `name` the record
+does not answer to.
+
+```json
+{"site": "5d1c...e6", "name": "docs.example.com", "state": "<txid>.<vout>",
+ "urls": [{"path": "/", "status": 200, "etag": "\"<sha256>\"",
+           "headers": {"cache-control": "no-cache", "content-type": "text/html"}, "location": ""}],
+ "manifest": "<base64 of /manifest.json, or empty>"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `state` | the site token read, `<txid>.<vout>` |
+| `status`, `etag` | the answer's status and `ETag`; a missing key is the site's `404` |
+| `headers` | exactly the headers the record decides that the answer carries: its header rules' names and `Content-Type`, lower case |
+| `location` | a redirect rule's target (version 2 records), else empty |
+| `manifest` | the bytes of `/manifest.json` when it is answered `200` and asked for |
+
 
 ## 3. What the checker trusts
 

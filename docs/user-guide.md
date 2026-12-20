@@ -300,6 +300,7 @@ sha256sum site/index.html
 bweb whois https://docs.example.com/index.html
 bweb whois -engine https://overlay-1.example.net https://docs.example.com/index.html
 bweb whois -json https://docs.example.com/index.html
+bweb whois -pin <64 hex> https://docs.example.com/index.html   # the TLS key must be pinned, no authority trusted
 ```
 
 Without an engine it prints the `status`, the `site`, the object's `sha256`
