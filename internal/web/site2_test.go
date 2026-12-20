@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"sort"
 	"testing"
 
@@ -89,13 +90,23 @@ func TestSiteTableIndex(t *testing.T) {
 	if tab.site("three.example") != site || tab.site("nobody.example") != nil {
 		t.Fatal("match")
 	}
-	if got, ok := tab.index["nobody.example"]; !ok || got != nil {
-		t.Fatal("unknown name not indexed")
+	if !tab.unknown["nobody.example"] {
+		t.Fatal("unknown name not kept")
 	}
 	if tab.index["three.example"] != site {
 		t.Fatal("known name not indexed")
 	}
 	if w := get(s, "GET", "Kelvin.example", "/"); w.Code != 404 {
 		t.Fatalf("non-ASCII name: %d", w.Code)
+	}
+	// Random names past the bound evict, never grow the cache, and never
+	// crowd out a name a site answers.
+	for i := range maxUnknown + 500 {
+		if tab.site(fmt.Sprintf("r%d.example", i)) != nil {
+			t.Fatal("a random name matched")
+		}
+	}
+	if len(tab.unknown) != maxUnknown || tab.index["three.example"] != site || tab.site("three.example") != site {
+		t.Fatalf("unknown %d, known kept %v", len(tab.unknown), tab.index["three.example"] == site)
 	}
 }
