@@ -112,21 +112,30 @@ func NewServer(c *Config, store Store, deny *Deny) *Server {
 //
 // Each version 2 record salts its hashes with its own site id, so a name
 // is matched by one hash a record. The table keeps what each name it has
-// been asked for resolved to (index, at most maxIndexed names, built anew
-// with each table at every reload): a name asked again, known or unknown,
-// costs one lookup and no hash.
+// been asked for resolved to, built anew with each table at every reload:
+// a name asked again, known or unknown, costs one lookup and no hash. A
+// name a site answers is kept in index (at most maxIndexed); a name no
+// site answers in unknown, at most maxUnknown, one evicted for each new
+// one past that, so random Host headers neither grow it without bound
+// nor crowd out the names sites answer.
 type siteTable struct {
 	bound   map[string]*Site
 	claimed map[string]*Site
 	hashed  []*Site
 
-	mu    sync.Mutex
-	index map[string]*Site // nil for a name no site answers
+	mu      sync.Mutex
+	index   map[string]*Site // names a site answers
+	unknown map[string]bool  // names no site answers
 }
 
-// maxIndexed bounds a table's index of names asked for: past it, a new
-// name is matched by hashing, and not kept.
-const maxIndexed = 1 << 14
+// maxIndexed bounds a table's index of names sites answer: past it, a new
+// one is matched by hashing, and not kept. maxUnknown bounds the names no
+// site answers: past it, one is evicted (map order, which Go randomizes)
+// for each new one.
+const (
+	maxIndexed = 1 << 14
+	maxUnknown = 4096
+)
 
 // site is the site that answers name (as hostOf gives it), or nil.
 func (t *siteTable) site(name string) *Site {
@@ -141,14 +150,24 @@ func (t *siteTable) site(name string) *Site {
 	}
 	t.mu.Lock()
 	s, known := t.index[name]
+	none := t.unknown[name]
 	t.mu.Unlock()
-	if known {
+	if known || none {
 		return s
 	}
 	s = t.match(name)
 	t.mu.Lock()
-	if len(t.index) < maxIndexed {
+	switch {
+	case s != nil && len(t.index) < maxIndexed:
 		t.index[name] = s
+	case s == nil:
+		if len(t.unknown) >= maxUnknown {
+			for k := range t.unknown {
+				delete(t.unknown, k)
+				break
+			}
+		}
+		t.unknown[name] = true
 	}
 	t.mu.Unlock()
 	return s
@@ -171,7 +190,7 @@ func (t *siteTable) match(name string) *Site {
 // SetSites replaces the sites served. A name two sites carry goes to the
 // first. Requests in flight finish on the site they started with.
 func (s *Server) SetSites(sites []*Site) {
-	t := &siteTable{bound: map[string]*Site{}, claimed: map[string]*Site{}, index: map[string]*Site{}}
+	t := &siteTable{bound: map[string]*Site{}, claimed: map[string]*Site{}, index: map[string]*Site{}, unknown: map[string]bool{}}
 	for _, site := range sites {
 		m := t.bound
 		if site.Claimed {
