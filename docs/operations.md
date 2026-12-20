@@ -185,6 +185,12 @@ zone: the zone's owner binds the name to the site, and each renderer
 answers it only with servers that pass the checker on its own node
 ([the checker](#the-checker), [check.md](check.md)).
 
+A site's record may redirect a path to an `https` URL on any host: the
+site's owner decides it, as a link on the site would. The node checks the
+`Location` it writes (a path stays on the site; no `//` or `/\` start;
+the added part of the path stays percent-encoded), not where a target
+points.
+
 ## 5. The deny list
 
 The node's operator decides what it serves. The deny list is how it refuses,

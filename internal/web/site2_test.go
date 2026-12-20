@@ -56,3 +56,46 @@ func TestVersion2SitesByHash(t *testing.T) {
 		t.Fatalf("unknown name: %d", w.Code)
 	}
 }
+
+// A redirect's tail comes from the escaped path: an encoded backslash or a
+// path that would read as another host gets no redirect, and an encoded
+// line break stays encoded.
+func TestRedirectEscapedTail(t *testing.T) {
+	s, _, _ := testServer(t, "")
+	site := &Site{ID: "site_three", Bucket: "b1", Index: "index.html", Public: true, Claimed: true,
+		Record: record2(1, []string{"three.example"}, siterec.Redirect{Prefix: "/old/", Target: "/", Status: 301})}
+	s.SetSites([]*Site{site})
+	for _, p := range []string{"/old/%5Cevil.com", "/old/%5cevil.com/"} {
+		if w := get(s, "GET", "three.example", p); w.Code == 301 {
+			t.Errorf("%s: redirected to %q", p, w.Header().Get("Location"))
+		}
+	}
+	if w := get(s, "GET", "three.example", "/old//evil.com"); w.Header().Get("Location") != "/evil.com" {
+		t.Fatalf("a doubled slash is cleaned to a path here: %q", w.Header().Get("Location"))
+	}
+	if w := get(s, "GET", "three.example", "/old/%0d%0aSet-Cookie:%20x=1"); w.Code != 301 || w.Header().Get("Location") != "/%0d%0aSet-Cookie:%20x=1" || w.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("encoded line break: %d %q", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// A name asked for is kept in the table's index, known or not, and a name
+// that is not ASCII reaches no site.
+func TestSiteTableIndex(t *testing.T) {
+	s, _, _ := testServer(t, "")
+	site := &Site{ID: "site_three", Bucket: "b1", Index: "index.html", Public: true, Claimed: true,
+		Record: record2(1, []string{"three.example", "kelvin.example"})}
+	s.SetSites([]*Site{site})
+	tab := s.sites.Load()
+	if tab.site("three.example") != site || tab.site("nobody.example") != nil {
+		t.Fatal("match")
+	}
+	if got, ok := tab.index["nobody.example"]; !ok || got != nil {
+		t.Fatal("unknown name not indexed")
+	}
+	if tab.index["three.example"] != site {
+		t.Fatal("known name not indexed")
+	}
+	if w := get(s, "GET", "Kelvin.example", "/"); w.Code != 404 {
+		t.Fatalf("non-ASCII name: %d", w.Code)
+	}
+}
