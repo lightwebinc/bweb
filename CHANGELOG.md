@@ -50,9 +50,7 @@ until 1.0, a minor release may change the configuration.
   `-name` is required, and every binding line must be a TXT record whose
   owner stands at that name; `write -out` replaces its file whole; `check`
   compares `metanet.overlays` and `metanet.trust` as canonical JSON.
-- Pins bcommon at the commit of its `binding` package (bcommon pull
-  request 114), and go-sdk v1.7.12 with it: re-pinned to the bcommon release
-  that carries it before this version is tagged.
+- Pins bcommon v0.59.0 (package `binding`) and go-sdk v1.7.12.
 
 ### Removed
 
