@@ -1,11 +1,13 @@
 package check
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -92,6 +94,99 @@ func TestObserve(t *testing.T) {
 		g.handler().ServeHTTP(w, r)
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, w.Code)
+		}
+	}
+}
+
+// No handshake keeps the verdict only for a server that has not shown a
+// listed key: once it has, a later check with no handshake fails.
+func TestPinNoHandshakeAfterListedKey(t *testing.T) {
+	g := newRig(t)
+	_, _, port := pair(t)
+	s := httptest.NewTLSServer(http.NotFoundHandler())
+	tp := s.Listener.Addr().(*net.TCPAddr).Port
+	pin := SPKIHash(s.Certificate().RawSubjectPublicKeyInfo)
+	path := g.checkPath(port, "&tls_port="+strconv.Itoa(tp)+"&name=docs.example.com&pin="+pin, "127.0.0.1")
+	if _, a, _ := g.get(path); !a.Servers[0].Pass || *a.Servers[0].TLS != pin {
+		t.Fatalf("listed key: %+v", a.Servers[0])
+	}
+	s.Close()
+	_, a, _ := g.get(path + "&fresh=1")
+	if s := a.Servers[0]; s.Pass || *s.TLS != "" || !strings.HasPrefix(s.Reason, "tls key: no handshake") {
+		t.Fatalf("no handshake after a listed key: %+v", s)
+	}
+	// Another pin set is another server's question: never shown, it keeps
+	// the challenge's verdict.
+	other := strings.Repeat("ab", 32)
+	_, a, _ = g.get(g.checkPath(port, "&tls_port="+strconv.Itoa(tp)+"&name=docs.example.com&pin="+other, "127.0.0.1"))
+	if s := a.Servers[0]; !s.Pass || *s.TLS != "" {
+		t.Fatalf("no handshake, never shown: %+v", s)
+	}
+}
+
+// A pin check's dial waits for a challenge slot like a challenge.
+func TestPinCheckTakesSlot(t *testing.T) {
+	g := newRig(t)
+	g.c.MaxChecks = 1
+	g.c.init()
+	g.c.slots <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	pin := strings.Repeat("ab", 32)
+	srv := g.c.pinCheck(ctx, Server{Pass: true}, net.ParseIP("127.0.0.1"), "docs.example.com", &pinQuestion{tlsPort: 1, pins: []string{pin}}, g.hex)
+	if !srv.Unjudged || !strings.Contains(srv.Reason, "slot") {
+		t.Fatalf("%+v", srv)
+	}
+}
+
+// The verdicts and remembered keys are bounded.
+func TestCheckerBounds(t *testing.T) {
+	g := newRig(t)
+	g.c.init()
+	g.c.mu.Lock()
+	for i := 0; i < maxVerdicts+10; i++ {
+		g.c.keepLocked(strconv.Itoa(i), Server{})
+	}
+	n := len(g.c.cache)
+	g.c.mu.Unlock()
+	for i := 0; i < maxPinned+10; i++ {
+		g.c.markPinned(strconv.Itoa(i))
+	}
+	if n > maxVerdicts || len(g.c.pinned) > maxPinned {
+		t.Fatalf("verdicts %d, pinned %d", n, len(g.c.pinned))
+	}
+}
+
+// With no token, one client address is limited; with a token, not.
+func TestRateLimitNoToken(t *testing.T) {
+	g := newRig(t)
+	path := "/v1/check?site=" + g.hex + "&port=0&addr=127.0.0.1"
+	for i := 0; i < ratePerClient; i++ {
+		if code, _, _ := g.get(path); code != http.StatusBadRequest {
+			t.Fatalf("request %d: %d", i, code)
+		}
+	}
+	if code, _, _ := g.get(path); code != http.StatusTooManyRequests {
+		t.Fatalf("past the limit: %d", code)
+	}
+}
+
+// A path that is no request URI is 400, never a panic, and an answer's
+// body is kept to MaxObserveBody.
+func TestObserveBadPaths(t *testing.T) {
+	g := newRig(t)
+	for _, p := range []string{"/a%20b", "/a b", "/%zz", "/a\x7f"} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/observe?site="+g.hex+"&name=docs.example.com&path="+url.QueryEscape(p), nil)
+		w := httptest.NewRecorder()
+		g.handler().ServeHTTP(w, r)
+		if p == "/a%20b" {
+			if w.Code == http.StatusBadRequest {
+				t.Errorf("%q: %d %s", p, w.Code, w.Body)
+			}
+			continue
+		}
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%q: %d %s", p, w.Code, w.Body)
 		}
 	}
 }

@@ -1,11 +1,12 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
-	"io"
+	"errors"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 
 	"github.com/lightwebinc/bweb/siterec"
@@ -26,6 +27,36 @@ type Observed struct {
 	Headers  map[string]string `json:"headers"`
 	Location string            `json:"location"`
 	body     []byte
+}
+
+// ErrObservePath is a path Observe cannot make a request of.
+var ErrObservePath = errors.New("not a request path")
+
+// boundedWriter keeps an answer's status and headers, and its body up to
+// MaxObserveBody bytes: the rest is counted as written and dropped, so a
+// large object is never held whole.
+type boundedWriter struct {
+	header http.Header
+	code   int
+	body   bytes.Buffer
+}
+
+func (b *boundedWriter) Header() http.Header { return b.header }
+
+func (b *boundedWriter) WriteHeader(code int) {
+	if b.code == 0 {
+		b.code = code
+	}
+}
+
+func (b *boundedWriter) Write(p []byte) (int, error) {
+	if b.code == 0 {
+		b.code = http.StatusOK
+	}
+	if room := MaxObserveBody - b.body.Len(); room > 0 {
+		b.body.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
 }
 
 // Body is the answer's body, at most MaxObserveBody bytes.
@@ -57,19 +88,25 @@ func Observe(ctx context.Context, store Store, rec *siterec.Site, name string, p
 	}
 	out := make([]Observed, 0, len(paths))
 	for _, p := range paths {
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://"+site.Hosts[0]+p, nil)
-		w := httptest.NewRecorder()
-		s.serve(w, req)
-		if w.Code == http.StatusBadGateway || w.Code == http.StatusServiceUnavailable || w.Code == http.StatusGatewayTimeout {
-			return nil, &storeFailed{p, w.Code}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+site.Hosts[0]+p, nil)
+		if err != nil || !strings.HasPrefix(p, "/") {
+			return nil, fmt.Errorf("%w: %q", ErrObservePath, p)
 		}
-		o := Observed{Path: p, Status: w.Code, ETag: w.Header().Get("ETag"), Location: w.Header().Get("Location"), Headers: map[string]string{}}
+		w := &boundedWriter{header: http.Header{}}
+		s.serve(w, req)
+		if w.code == 0 {
+			w.code = http.StatusOK
+		}
+		if w.code == http.StatusBadGateway || w.code == http.StatusServiceUnavailable || w.code == http.StatusGatewayTimeout {
+			return nil, &storeFailed{p, w.code}
+		}
+		o := Observed{Path: p, Status: w.code, ETag: w.Header().Get("ETag"), Location: w.Header().Get("Location"), Headers: map[string]string{}}
 		for k, v := range w.Header() {
 			if lk := strings.ToLower(k); decided[lk] {
 				o.Headers[lk] = strings.Join(v, ", ")
 			}
 		}
-		o.body, _ = io.ReadAll(io.LimitReader(w.Body, MaxObserveBody))
+		o.body = w.body.Bytes()
 		out = append(out, o)
 	}
 	return out, nil

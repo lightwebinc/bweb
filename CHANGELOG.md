@@ -39,7 +39,11 @@ until 1.0, a minor release may change the configuration.
   key is compared with them and the verdict carries `tls`, the hash
   presented. New `/v1/observe`: what a reader should observe for a site at
   a name (status, `ETag`, the record's headers, redirect, the manifest),
-  computed from the record and the store.
+  computed from the record and the store. No handshake keeps the
+  challenge's verdict (`tls` `""`) only for a server not yet seen with a
+  listed key; after one, it fails. TLS checks run in the challenge slots;
+  verdicts kept are bounded; with no token, a client address is limited
+  to 120 requests a minute (`429`).
 - `bweb whois -pin HASH`: trust no certificate authority; the server's TLS
   key must hash to a pin.
 
