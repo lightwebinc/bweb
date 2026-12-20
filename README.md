@@ -87,7 +87,7 @@ The details, with sequence diagrams: [docs/architecture.md](docs/architecture.md
 | --- | --- |
 | [bstore](https://github.com/lightwebinc/bstore) | the store: its gateway runs inside `bweb` or beside it, and a publisher writes through one |
 | an overlay host | a Go overlay host that mounts bstore's module and `module/`: [overlay-engine](https://github.com/lightwebinc/overlay-engine) |
-| a front server | Caddy, NGINX or any other, for TLS, caching and compression |
+| a front server | Caddy or NGINX from the release's fixed file ([docs/front.md](docs/front.md)), for TLS and compression |
 | coin | none to serve. A node pays the miner fee of each advertisement from its own wallet; a publisher pays for a site's record and a race's bounty from theirs |
 | [bdns](https://github.com/lightwebinc/bdns) | optional: a name bound to a site in a zone its owner publishes, answered only with servers that pass `bweb check` on the answering node |
 
@@ -125,6 +125,7 @@ bin/bweb -config /etc/bweb/bweb.json
 | [Configuration](docs/configuration.md) | every setting, with defaults and examples |
 | [HTTP behavior](docs/server.md) | what a reader gets for each request |
 | [Operations](docs/operations.md) | deployment, the front server, sizing, the deny list, troubleshooting |
+| [The fixed front](docs/front.md) | the release's Caddy and NGINX files, the gate, `bweb front check` |
 | [The checker](docs/check.md) | `bweb check`: verdicts on a site's servers for a renderer on the same node |
 | [Records](docs/spec.md) | the site, hosting terms, serving advertisement and outcome records, and how a host admits them (draft) |
 | [Limits](docs/limits.md) | every bound, what is trusted, and what is not built |

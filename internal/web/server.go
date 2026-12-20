@@ -7,15 +7,22 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lightwebinc/bweb/siterec"
 )
 
 // HealthPath answers 200 on any host name.
 const HealthPath = "/.well-known/bweb/health"
+
+// GatePath is the fixed front's question before it asks for a certificate
+// for a name (Caddy's on_demand_tls ask): GET GatePath?domain=<name>.
+const GatePath = "/.well-known/bweb/gate"
 
 // SettlePath takes a publisher's remittance for a race's settlement
 // (POST, docs/spec.md section 7), on any host name, when the node
@@ -194,6 +201,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) string {
 		// check asks. It says the server answers, not that a site is whole.
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = io.WriteString(w, "ok\n")
+		return "none"
+	}
+	if r.URL.Path == GatePath {
+		s.gate(w, r)
 		return "none"
 	}
 	if s.Operator != nil && s.Operator.route(w, r) {
@@ -465,4 +476,42 @@ func hexRoot(s string) bool {
 		}
 	}
 	return true
+}
+
+// gate answers the fixed front's question: may it ask for a certificate for
+// this name? 200 only when the name is one of a public site this node
+// serves and neither the name, the site nor its owner is denied; 403
+// otherwise. Only the front on this host asks: a request that came through
+// a proxy (it carries X-Forwarded-For or Forwarded) or from an address that
+// is not loopback is answered 404, as a path with no site, so the gate
+// tells no reader which names this node serves.
+func (s *Server) gate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	addr, perr := netip.ParseAddr(ip)
+	if err != nil || perr != nil || !addr.Unmap().IsLoopback() || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "" {
+		http.Error(w, "no such site", http.StatusNotFound)
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.ToLower(strings.TrimSuffix(r.URL.Query().Get("domain"), "."))
+	if !siterec.ValidHost(name) {
+		http.Error(w, "not a host name", http.StatusForbidden)
+		return
+	}
+	site := s.sites.Load().site(name)
+	if site == nil || !site.Public {
+		http.Error(w, "no public site here answers to that name", http.StatusForbidden)
+		return
+	}
+	s.refreshDeny()
+	if by := refuses(s.deny, site, name); by != "" {
+		http.Error(w, "denied by "+by, http.StatusForbidden)
+		return
+	}
+	_, _ = io.WriteString(w, "ok\n")
 }

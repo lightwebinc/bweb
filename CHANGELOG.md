@@ -14,8 +14,30 @@ until 1.0, a minor release may change the configuration.
   write version 2; `-redirects FILE` sets the rules. Nodes read both
   versions; a version 1 token never follows a version 2 one.
 
+- The fixed front (`docs/front.md`): one Caddy file and one NGINX file for
+  the release, with nothing in them about any one site, and a short
+  operator include. Caddy asks `bweb`'s new gate,
+  `GET /.well-known/bweb/gate?domain=`, before it obtains a certificate
+  (loopback only, 404 through a proxy); P-384 keys kept across renewals.
+  `bweb front digest`, `print`, `names` and `check` (the same requests
+  through the front and straight to `bweb`, compared, with a node_exporter
+  textfile). Digests: Caddyfile
+  `8844e186ac6d3811f8051e9388b731e285c9d9e3a85310d055cf86bd102d877a`,
+  nginx.conf
+  `9f3981c0845588af20b485a2b36092ffb8215345f8216882af16f75baf8fca65`.
+
+### Removed
+
+- `examples/caddy` and `examples/nginx`, the per-site front examples: the
+  fixed front replaces them. The NGINX front has no cache (a cache answered
+  ranges and conditional requests for objects it would not keep with a
+  whole 200).
+
 ### Upgrade
 
+- A front from the old examples keeps working. To move to the fixed one,
+  install `bweb front print caddy`, write the operator part, and run
+  `bweb front check`.
 - A node before this release refuses a version 2 token (`magic`) and keeps
   answering the site's last version 1 token. Upgrade the nodes that serve a
   site before its owner publishes with this release.

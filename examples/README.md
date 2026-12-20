@@ -9,8 +9,9 @@
 | [config/record-site.json](config/record-site.json) | two sites read from their records through the node's engine, one with names bound by the node |
 | [deny/deny.txt](deny/deny.txt) | the deny list's three entry kinds |
 | [systemd/bweb.service](systemd/bweb.service) | a hardened unit: an unprivileged user, a read-only system |
-| [caddy/Caddyfile](caddy/Caddyfile) | Caddy in front: automatic TLS, compression, health checks |
-| [nginx/bweb.conf](nginx/bweb.conf) | NGINX in front: TLS, a cache revalidated by `ETag` |
+
+The front server's files are not examples: they are fixed for a release,
+in [../front](../front) ([docs/front.md](../docs/front.md)).
 
 The configurations are loaded by the tests (`internal/web`), so an example that
 stops being valid fails CI. Names and keys in them are placeholders.
