@@ -3,7 +3,7 @@ module github.com/lightwebinc/bweb
 go 1.27.4
 
 require (
-	github.com/bsv-blockchain/go-sdk v1.7.12
+	github.com/bsv-blockchain/go-sdk v1.7.13
 	github.com/lightwebinc/bcommon v0.59.0
 	github.com/lightwebinc/borg v0.15.0
 	github.com/lightwebinc/bstore v0.48.2
@@ -23,8 +23,8 @@ require (
 	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
