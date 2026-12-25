@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: lightwebinc/ci/pin-check@5de03747eaeb8385fde504087a3e78c0e221d2df # v0.8.1
+      - uses: lightwebinc/ci/pin-check@55ab3aeb944123dd61d187a606b0000f6a265c18 # v0.8.3
       # bweb has no package.json: its version is the CHANGELOG's. A tag
       # with no "## X - date" heading of its own is a release nobody wrote
       # up, so it stops here as a package version that is not the tag's.
