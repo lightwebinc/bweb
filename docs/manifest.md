@@ -4,8 +4,7 @@
 BRC-169 and BRC-180 (`metanet.overlays`) clients look. A bweb site does not
 make it up at request time: the publisher writes it from the zone's
 bindings and stores it as an ordinary object of the site bound at the name,
-so it is proven like any other object (derived configuration, ruled
-2026-12-20, question 8).
+so it is proven like any other object.
 
 | Binding (bcommon `docs/bindings.md`) | Becomes |
 | --- | --- |

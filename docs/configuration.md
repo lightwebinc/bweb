@@ -441,8 +441,10 @@ bweb site show -config bweb.json -site <id>
 | `site show` | the sites held; with `-site`, one site's settings, tokens and the engines that hold its latest |
 
 Settings: `-hosts`, `-index` (default `index.html`), `-error`, `-public`
-(default true; `-public=false` takes the site down on every node), and
-`-headers FILE`, a JSON list of [header rules](#header-rules).
+(default true; `-public=false` takes the site down on every node),
+`-headers FILE`, a JSON list of [header rules](#header-rules), and
+`-redirects FILE`, a JSON list of redirect rules
+([user-guide.md](user-guide.md#4-make-a-site)).
 
 Order of work for a new site:
 
