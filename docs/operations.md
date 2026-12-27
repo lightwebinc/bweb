@@ -69,9 +69,10 @@ read of an object the node does not hold fetches it from a provider: 60 to
 
 - **A bond must hash on ports** (`layer3+4`). Hashed on addresses, every
   reader behind one address shares one link.
-- **A cache in front lifts the CPU bound** for objects that repeat: the
-  NGINX example answered 157,000 small reads a second with the node nearly
-  idle.
+- **A cache in front lifts the CPU bound** for objects that repeat: a
+  caching NGINX front answered 157,000 small reads a second with the node
+  nearly idle. The release's fixed front has no cache
+  ([front.md](front.md), contract line 5).
 
 ## 2. bweb
 
@@ -160,13 +161,13 @@ bweb front digest                 # compare with the release notes
 bweb front check -name www.example.com -dial 192.0.2.10
 ```
 
-`bweb front check` is the checks this section used to list, as one
-command: through the front and straight to `bweb`, compared. Run it from a
-timer with `-textfile` and alert on `bweb_front_check_differences > 0`.
+`bweb front check` sends the same requests through the front and straight
+to `bweb`, and compares the answers. Run it from a timer with `-textfile`
+and alert on `bweb_front_check_differences > 0`.
 
 Through Caddy a node served 17,200 small answers a second against 29,300
-plain, and 990 MB/s against 1,230 for 1 MiB objects (the per-site example
-it replaces, same work per answer).
+plain, and 990 MB/s against 1,230 for 1 MiB objects (measured with a
+per-site Caddy file that does the same work per answer).
 
 Health: `GET /.well-known/bweb/health` answers `200` on any host name. It says
 `bweb` answers, not that its gateway or a site is whole; to check a site, read a

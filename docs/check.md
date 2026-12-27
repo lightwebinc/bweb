@@ -65,7 +65,8 @@ as two processes.
 
 ## 2. Requests
 
-Both are `GET`, answered with JSON and `Cache-Control: no-store`.
+All are `GET`, answered with JSON and `Cache-Control: no-store`. The
+first two give verdicts; `/v1/observe` is [below](#v1observe-what-a-reader-should-see).
 
 ```text
 GET /v1/check?site=<64 hex>&addr=<ip>&addr=<ip>...&port=<n>[&fresh=1]
@@ -150,7 +151,7 @@ no live advertisement answers an empty list.
 
 Every error answer is `{"error": "<why>"}`.
 
-### The host name and the TLS key (bdns contract, derived configuration C2)
+### The host name and the TLS key (bdns contract)
 
 `/v1/check` takes three more parameters, all optional:
 
@@ -168,7 +169,7 @@ A verdict is kept per site, address, port, name and pins.
 GET /v1/observe?site=<64 hex>&name=<name>[&path=<p>]...[&fresh=1]
 ```
 
-The profile's HTTP part (derived configuration section 8.1), computed by
+The HTTP part of a name's profile (bdns `docs/profile.md`), computed by
 this release's own serving code from the site record the checker reads and
 the node's store. It never fetches a server: a prober compares a server's
 answers with it. At most 16 `path`s, each starting with `/`, printable
@@ -232,7 +233,7 @@ store's (`bweb_store_*`, [operations.md](operations.md#metrics)):
 
 | Metric | What it tells you |
 | --- | --- |
-| `bweb_check_requests_total{endpoint,code}` | answers by endpoint (`check`, `advertised`) and status |
+| `bweb_check_requests_total{endpoint,code}` | answers by endpoint (`check`, `advertised`, `observe`) and status |
 | `bweb_check_challenges_total{result}` | challenges run: `passed`, `failed`, `refused` (an address no range allows, not dialed), `unjudged` (an entry the checker's own store or time failed) |
 | `bweb_check_challenge_seconds` | one challenge, from its slot to its verdict |
 | `bweb_check_cache_hits_total` | verdicts answered from the cache |

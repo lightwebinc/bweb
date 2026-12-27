@@ -13,7 +13,7 @@ steps change them ([roadmap.md](roadmap.md)).
 | Overlay hosts | the bstore network | keep each bucket's token chain and entries, and answer lookups |
 | Multicast plane | the network | carries every record and piece once to every subscribed node |
 | Web node | any operator | a bstore replica (gateway, optionally a provider) plus the `bweb` server |
-| Front server | beside `bweb` | the operator's own TLS, caching and compression |
+| Front server | beside `bweb` | TLS and compression, from the release's fixed Caddy or NGINX file ([front.md](front.md)) |
 
 A web node is two processes on one host:
 

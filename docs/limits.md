@@ -135,6 +135,7 @@ A host refuses a submission with a fixed label. The labels are listed in
 | Races a node watches for its payment | 256 | fixed | `maxWatched` |
 | A remittance (`POST /.well-known/bweb/settle`) | 256 KiB; each of its two transactions 128 KiB; past it `413` | fixed | `host.MaxRemittance`, `maxRemitBEEF` |
 | Remittances checked from one address | 60 a minute, then `429` | fixed | `remitsPerMinute` |
+| The gate's yes answers (`/.well-known/bweb/gate`) | 4 a name and 40 a site an hour, then `429` | fixed | `internal/web/server.go` (`gatePerName`, `gatePerSite`) |
 
 ## The checker
 
@@ -155,6 +156,12 @@ All of these are `check` settings ([check.md](check.md)), held in
 | Proving one lookup answer; listing the bucket | 5 s; 10 s | fixed |
 | Sites held with no record yet | 64 | fixed |
 | Names resolved at once | 8 | fixed |
+| Pins one `/v1/check` names | 4 | fixed |
+| One TLS key check | 10 s | fixed |
+| Servers remembered as seen with a listed key | 16,384, each for 24 hours after its last such handshake | fixed |
+| Verdicts kept | 16,384 | fixed |
+| Requests from one address with no `check.token_file` | 120 a minute, at most 4,096 addresses counted; then `429` | fixed |
+| Paths one `/v1/observe` names; a body it reads | 16; 64 KiB | fixed |
 
 ## The abuse desk and the deny list
 
@@ -205,7 +212,7 @@ Each row is a to-do or a seam, with no date.
 | Private sites | `public: false` means not served. There is no access control |
 | Server-side code, writes over HTTP | static sites, `GET` and `HEAD` only |
 | TLS, compression, caching, an access log | the front server an operator already runs ([operations.md](operations.md)) |
-| Abuse reports and actions carried between nodes | each node has its own desk. Carrying them on channels is designed, not built |
+| Abuse reports and actions carried between nodes | each node has its own desk. Carrying them on channels is planned, not built |
 | An address certificate | the advertisement's certificate field is reserved and must be empty |
 | Outcome records from auditors other than the publisher | only `bweb race run` and `bweb race audit` publish outcomes. `bweb check` gives verdicts to a program on its own node and publishes nothing |
 | A record of a settlement or a reclaim | a host admits none. An engine stops answering terms once their deadline has passed by its headers, and a node holds terms to its own chain view before it advertises for them |

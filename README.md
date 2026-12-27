@@ -42,23 +42,6 @@ publisher's permission or a contract with anyone else.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  P["Publisher<br/>AWS CLI or any S3 tool"] -->|"put, anchor"| G["Writing gateway<br/>bstore s3d"]
-  G -->|"records and pieces, once<br/>(multicast plane)"| N1
-  G --> N2
-  subgraph N1["Web node A"]
-    R1["bstore gateway<br/>(reads, keeps what it fetched)"] --> B1["bweb"]
-  end
-  subgraph N2["Web node B"]
-    R2["bstore gateway"] --> B2["bweb"]
-  end
-  B1 --> F1["Your front<br/>TLS, cache"]
-  B2 --> F2["Your front"]
-  F1 --> U(["Readers"])
-  F2 --> U
-```
-
 1. The publisher writes the site to a bucket through a bstore gateway and
    anchors it: one token names every file of that version.
 2. The plane delivers the records and pieces to every node subscribed to the
@@ -74,11 +57,13 @@ The details, with sequence diagrams: [docs/architecture.md](docs/architecture.md
 | Piece | What | Where |
 | --- | --- | --- |
 | the server | `bweb`: sites by `Host`, index and error documents, header rules, the deny list | [docs/server.md](docs/server.md), [docs/configuration.md](docs/configuration.md) |
-| site record | a site's settings (bucket, names, documents, header rules) in a record signed by the bucket owner's key, on the site's own topic; `bweb site` mints and updates it, and nodes read it instead of a file | `siterec/`, [docs/spec.md](docs/spec.md) section 2 |
+| site record | a site's settings (bucket, names, documents, header and redirect rules) in a record signed by the bucket owner's key, on the site's own topic; `bweb site` mints and updates it, and nodes read it instead of a file | `siterec/`, [docs/spec.md](docs/spec.md) section 2 |
 | serving advertisement | a node announces the sites it serves and where, paid from its own wallet | [docs/configuration.md](docs/configuration.md#advertising) |
 | hosting race | `bweb race`: a publisher's bounty for serving, challenges made of ordinary reads, outcome records, settlement by rank, a remittance to each paid node, audits during the term; a node's own terms | `challenge/`, [docs/spec.md](docs/spec.md) section 7 |
 | abuse desk | signed reports at a node, recognized reporters, a signed action log; `bweb abuse` and `bweb whois` | [docs/configuration.md](docs/configuration.md#the-abuse-desk) |
 | the checker | `bweb check`: this node's own verdict on whether an address serves a site, for a DNS renderer beside it | [docs/check.md](docs/check.md) |
+| the fixed front | one Caddy file and one NGINX file for a release, with nothing in them about any one site; `bweb front` prints and checks them | `front/`, [docs/front.md](docs/front.md) |
+| the manifest | `bweb manifest`: `/manifest.json` written from the domain's bindings and held to them | `manifest/`, [docs/manifest.md](docs/manifest.md) |
 | overlay module | admits a site's records on a host and answers lookups (`tm_bweb_<site>`, `ls_bweb`) | `module/` |
 
 ## What it runs with
@@ -132,7 +117,7 @@ bin/bweb -config /etc/bweb/bweb.json
 | [Limits](docs/limits.md) | every bound, what is trusted, and what is not built |
 | [Performance](docs/performance.md) | measured read rates and where the limits are |
 | [Roadmap](docs/roadmap.md) | the steps after this one |
-| [Examples](examples/) | configurations, a sample site, systemd, Caddy and NGINX |
+| [Examples](examples/) | configurations, a sample site, a deny list, the quickstart, systemd |
 | [Changelog](CHANGELOG.md) | what changed in each release |
 
 ## Develop

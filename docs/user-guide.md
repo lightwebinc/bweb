@@ -344,7 +344,8 @@ each time you anchor. No record changes, and no node takes part.
    `bstore -bucket NAME anchor -add-writer KEY`.
 2. Grant each delegate `bweb/write/<site id>` in your borg organization
    (borg's own documentation).
-3. Add to the `publisher` block: `org` (`hall`, `key`, `hosts`),
+3. Add to the `publisher` block: `org` (`hall`, `origin`, `hosts`: two
+   or more),
    `delegates` (their keys, 66 lower-case hex digits), and `bstore_home`
    (the owner's bstore home). `bstore` names the bstore command when it is
    not on the path; it must be 0.39.0 or later.
