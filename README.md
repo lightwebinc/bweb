@@ -117,7 +117,7 @@ bin/bweb -config /etc/bweb/bweb.json
 | [Limits](docs/limits.md) | every bound, what is trusted, and what is not built |
 | [Performance](docs/performance.md) | measured read rates and where the limits are |
 | [Roadmap](docs/roadmap.md) | the steps after this one |
-| [Examples](examples/) | configurations, a sample site, a deny list, systemd |
+| [Examples](examples/) | configurations, a sample site, a deny list, the quickstart, systemd |
 | [Changelog](CHANGELOG.md) | what changed in each release |
 
 ## Develop
